@@ -20,6 +20,7 @@ const { summarize, reportFilename, MAX_REPORT_ROWS } = require('../services/even
 const { certificateFilter } = require('../controllers/reportController');
 const { eventReportTemplate } = require('../services/emailTemplates');
 const { sendEmail } = require('../utils/emailService');
+const { decryptCertificatePii } = require('../utils/crypto');
 
 /**
  * Fetch active admin users for an organization.
@@ -99,8 +100,8 @@ async function processReportJob(bullmqJob) {
 
   // Generate both report formats in parallel (uses worker_threads internally)
   const [xlsx, csv] = await Promise.all([
-    runReportWorker({ event: cleanEvent, certificates, format: 'xlsx' }),
-    runReportWorker({ event: cleanEvent, certificates, format: 'csv' })
+    runReportWorker({ event: cleanEvent, certificates: certificates.map(decryptCertificatePii), format: 'xlsx' }),
+    runReportWorker({ event: cleanEvent, certificates: certificates.map(decryptCertificatePii), format: 'csv' })
   ]);
 
   await bullmqJob.updateProgress(70);

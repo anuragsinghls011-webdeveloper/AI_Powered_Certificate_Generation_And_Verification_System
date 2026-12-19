@@ -2,6 +2,7 @@ const QRCode = require('qrcode');
 const crypto = require('crypto');
 const { getCertificatesCol, getTemplatesCol, getDB } = require('../config/db');
 const { generateCertId, todayISO, nowISO } = require('../utils/helpers');
+const { encryptField, blindIndex, decryptCertificatePii } = require('../utils/crypto');
 const { scope, templateScope, scoped, id, issuanceResources } = require('../utils/tenant');
 const { submitJob } = require('../services/jobSubmission');
 const { streamCertificatePdf } = require('../services/pdfService');
@@ -38,15 +39,20 @@ function participant(row) {
 async function selectedCertificate(req) {
   const cert = await getCertificatesCol().findOne({ ...scope(req), cert_id: id(req.params.cert_id) }, { projection: { _id: 0 } });
   if (!cert) throw Object.assign(new Error('Certificate not found'), { statusCode: 404 });
-  return cert;
+  return decryptCertificatePii(cert);
 }
 const getAllCertificates = handle(async (req, res) => {
   const query = scope(req);
   if (req.query.event_id) query.event_id = id(req.query.event_id);
   if (req.query.search) {
     if (typeof req.query.search !== 'string' || req.query.search.length > 100) throw invalid('Invalid search');
-    const search = req.query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const trimmed = req.query.search.trim();
+    const search = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     query.$or = ['recipient_name', 'recipient_email', 'cert_id'].map(key => ({ [key]: { $regex: search, $options: 'i' } }));
+    const emailHash = blindIndex(trimmed);
+    if (emailHash && trimmed.includes('@')) {
+      query.$or.push({ recipient_email_hash: emailHash });
+    }
   }
   const listFields = { _id: 0, cert_id: 1, recipient_name: 1, recipient_email: 1, event_id: 1,
     event_title: 1, role: 1, issue_date: 1, status: 1, template_id: 1 };
@@ -55,19 +61,20 @@ const getAllCertificates = handle(async (req, res) => {
     const page = Number(req.query.page);
     if (!Number.isSafeInteger(page) || page < 1 || page > 10000000) throw invalid('Invalid page');
     const size = 10;
-    const [items, total] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       collection.find(query, { projection: listFields }).sort({ created_at: -1, cert_id: 1 })
         .skip((page - 1) * size).limit(size).toArray(),
       collection.countDocuments(query)
     ]);
-    return res.json({ items, total });
+    return res.json({ items: rawItems.map(decryptCertificatePii), total });
   }
   let cursor = collection.find(query, { projection: req.query.view === 'list' ? listFields : { _id: 0 } }).sort({ created_at: -1 });
   if (req.query.limit) {
     const limitNum = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 50), 1000);
     cursor = cursor.limit(limitNum);
   }
-  res.json(await cursor.toArray());
+  const rows = await cursor.toArray();
+  res.json(rows.map(decryptCertificatePii));
 });
 const generateBulkCertificates = handle(async (req, res) => {
   if (!Array.isArray(req.body.participants) || req.body.participants.length > limits.rows) throw Object.assign(new Error('Participant limit exceeded'), { statusCode: 413 });
@@ -112,7 +119,10 @@ const createCertificate = handle(async (req, res) => {
   const doc = {
     ...scope(req), created_by: req.user.id, issuance_key: issuanceKey, request_hash: bodyHash,
     cert_id: certId, event_id: event.id, event_title: event.title, event_category: event.category,
-    template_id: template.id, recipient_name: p.name, recipient_email: p.email, role: p.role, grade: p.grade,
+    template_id: template.id, recipient_name: p.name,
+    recipient_email: p.email ? encryptField(p.email) : undefined,
+    recipient_email_hash: p.email ? blindIndex(p.email) : null,
+    role: p.role, grade: p.grade,
     issue_date: fields.issue_date, issuer_name: template.issuer_name, issuer_title: template.issuer_title,
     verification_url: verificationUrl, qr_code_b64: qr.replace(/^data:image\/png;base64,/, ''), status: 'Active', sent_email: false, created_at: nowISO()
   };
@@ -120,7 +130,7 @@ const createCertificate = handle(async (req, res) => {
   catch (error) { if (error.code !== 11000) throw error; }
   const cert = await getCertificatesCol().findOne({ ...scope(req), issuance_key: issuanceKey }, { projection: { _id: 0 } });
   if (cert.request_hash !== bodyHash) throw Object.assign(new Error('Idempotency key already used with different content'), { statusCode: 409 });
-  res.json({ message: 'Certificate issued successfully', certificate: cert });
+  res.json({ message: 'Certificate issued successfully', certificate: decryptCertificatePii(cert) });
 });
 const getCertificateById = handle(async (req, res) => res.json(await selectedCertificate(req)));
 const revokeCertificate = handle(async (req, res) => {

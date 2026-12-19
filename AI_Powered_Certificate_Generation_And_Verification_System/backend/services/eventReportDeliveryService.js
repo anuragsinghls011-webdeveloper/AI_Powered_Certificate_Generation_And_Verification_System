@@ -4,6 +4,7 @@ const { summarize, reportFilename, MAX_REPORT_ROWS } = require('./eventReportSer
 const { certificateFilter } = require('../controllers/reportController');
 const { eventReportTemplate } = require('./emailTemplates');
 const { sendEmail } = require('../utils/emailService');
+const { decryptCertificatePii } = require('../utils/crypto');
 
 async function organizationAdmins(db, organizationId) {
   const memberships = await db.collection('organization_memberships').find({
@@ -19,10 +20,11 @@ async function organizationAdmins(db, organizationId) {
 }
 
 async function processEventReportDelivery(db, event) {
-  const certificates = await getCertificatesCol().find(certificateFilter(event), {
+  const rawCertificates = await getCertificatesCol().find(certificateFilter(event), {
     projection: { _id: 0, cert_id: 1, recipient_name: 1, recipient_email: 1, issue_date: 1,
       status: 1, metadata: 1, role: 1, grade: 1 }
   }).sort({ cert_id: 1 }).limit(MAX_REPORT_ROWS + 1).toArray();
+  const certificates = rawCertificates.map(decryptCertificatePii);
   if (certificates.length > MAX_REPORT_ROWS) throw new Error(`Event exceeds the ${MAX_REPORT_ROWS}-certificate email report limit`);
 
   const cleanEvent = {
