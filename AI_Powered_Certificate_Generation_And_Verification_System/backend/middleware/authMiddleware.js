@@ -96,6 +96,16 @@ function requirePermission(perm) {
   };
 }
 
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.membership) return res.status(403).json({ error: 'Organization membership required' });
+    if (!roles.includes(req.membership.role)) {
+      return res.status(403).json({ error: `Role denied: requires ${roles.join(' or ')}` });
+    }
+    next();
+  };
+}
+
 function requireVerifiedEmail() {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
@@ -104,4 +114,4 @@ function requireVerifiedEmail() {
   };
 }
 
-module.exports = { authenticateUser, resolveOrganization, requireOrganizationMember, requirePermission, requireVerifiedEmail };
+module.exports = { authenticateUser, resolveOrganization, requireOrganizationMember, requirePermission, requireRole, requireVerifiedEmail };
