@@ -124,6 +124,9 @@ const createCertificate = handle(async (req, res) => {
 });
 const getCertificateById = handle(async (req, res) => res.json(await selectedCertificate(req)));
 const revokeCertificate = handle(async (req, res) => {
+  if (req.membership?.role !== 'super_admin') {
+    throw Object.assign(new Error('Only super_admin can revoke or delete certificates'), { statusCode: 403 });
+  }
   const cert = await selectedCertificate(req);
   if (cert.status !== 'Revoked') {
     const result = await getCertificatesCol().updateOne(
@@ -138,6 +141,9 @@ const revokeCertificate = handle(async (req, res) => {
   res.json({ message: 'Certificate revoked successfully' });
 });
 const revokeBulkCertificates = handle(async (req, res) => {
+  if (req.membership?.role !== 'super_admin') {
+    throw Object.assign(new Error('Only super_admin can revoke or delete certificates'), { statusCode: 403 });
+  }
   const { cert_ids } = req.body || {};
   if (!Array.isArray(cert_ids) || cert_ids.length === 0 || cert_ids.length > 5000 ||
       cert_ids.some(certId => typeof certId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(certId))) {

@@ -45,6 +45,8 @@ dbModule.getDB = () => ({ collection: name => name === 'organizations'
     : { insertOne: async entry => { audit.push(entry); } } });
 
 const { revokeCertificate, revokeBulkCertificates } = require('../controllers/certificateController');
+const { membershipHas } = require('../utils/rbac');
+const { requireRole } = require('../middleware/authMiddleware');
 const { deliverCertificate } = require('../services/certificateEmailService');
 const { csvCell } = require('../modules/bulkGeneration/routes');
 
@@ -55,9 +57,38 @@ function response() {
     json(body) { this.body = body; return this; }
   };
 }
-const request = () => ({
-  organization: { id: 'org-a' }, user: { id: 'admin-a' },
+const request = (role = 'super_admin') => ({
+  organization: { id: 'org-a' }, user: { id: 'admin-a' }, membership: { role },
   params: { cert_id: document.cert_id }, body: {}, query: {}
+});
+
+test('only super_admin can revoke or delete certificates', async () => {
+  for (const role of ['admin', 'editor', 'viewer', 'guest']) {
+    assert.equal(membershipHas({ role }, 'certificates.delete'), false, `${role} must not have certificates.delete`);
+
+    let nextCalled = false;
+    const mwRes = response();
+    requireRole('super_admin')(request(role), mwRes, () => { nextCalled = true; });
+    assert.equal(nextCalled, false);
+    assert.equal(mwRes.statusCode, 403);
+
+    const singleRes = response();
+    await revokeCertificate(request(role), singleRes);
+    assert.equal(singleRes.statusCode, 403);
+
+    const bulkReq = request(role);
+    bulkReq.body = { cert_ids: [document.cert_id] };
+    const bulkRes = response();
+    await revokeBulkCertificates(bulkReq, bulkRes);
+    assert.equal(bulkRes.statusCode, 403);
+  }
+
+  // Even with explicit permission override, requireRole('super_admin') still blocks non-super_admin
+  let nextCalled = false;
+  const overrideRes = response();
+  requireRole('super_admin')({ membership: { role: 'admin', permissions: ['certificates.delete'] } }, overrideRes, () => { nextCalled = true; });
+  assert.equal(nextCalled, false);
+  assert.equal(overrideRes.statusCode, 403);
 });
 
 test('revocation retains certificate, scopes update, and is idempotent', async () => {

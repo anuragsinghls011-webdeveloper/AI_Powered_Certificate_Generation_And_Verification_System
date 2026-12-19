@@ -6,7 +6,7 @@ const ROLE_PERMISSIONS = {
     'organization.manage', 'members.manage',
     'templates.read', 'templates.create', 'templates.update', 'templates.delete',
     'events.read', 'events.create', 'events.update', 'events.delete',
-    'certificates.read', 'certificates.create', 'certificates.update', 'certificates.delete',
+    'certificates.read', 'certificates.create', 'certificates.update',
     'bulk.read', 'bulk.create', 'bulk.cancel', 'bulk.download',
     'audit.read', 'analytics.read'
   ],

@@ -3,10 +3,13 @@ import React, { useState, useEffect } from 'react';
 import {
   Search, FileText, Download, Send, Trash2
 } from 'lucide-react';
+import { useAuth } from '../auth/AuthContext';
 
 export default function RepositoryPage({
   revision, events, onSendEmail, onRevoke, onBulkRevoke, setPreviewCert, apiBase
 }) {
+  const { membership } = useAuth();
+  const canRevoke = membership?.role === 'super_admin';
   const [searchTerm, setSearchTerm] = useState('');
   const [filterEvent, setFilterEvent] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -73,7 +76,7 @@ export default function RepositoryPage({
   };
 
   const handleMouseDown = (e, certId, index) => {
-    if (e.button !== 0 || e.target.closest('button') || e.target.closest('input')) return;
+    if (!canRevoke || e.button !== 0 || e.target.closest('button') || e.target.closest('input')) return;
     
     setIsDragging(true);
     setDragStartIndex(index);
@@ -104,7 +107,7 @@ export default function RepositoryPage({
   };
 
   const handleMouseEnter = (index) => {
-    if (!isDragging || dragStartIndex === null) return;
+    if (!canRevoke || !isDragging || dragStartIndex === null) return;
     
     const start = Math.min(dragStartIndex, index);
     const end = Math.max(dragStartIndex, index);
@@ -118,7 +121,7 @@ export default function RepositoryPage({
   };
 
   const handleBulkDelete = async () => {
-    if (selectedCerts.size === 0) return;
+    if (!canRevoke || selectedCerts.size === 0) return;
     const succeeded = await onBulkRevoke(Array.from(selectedCerts));
     if (succeeded) setSelectedCerts(new Set());
   };
@@ -131,10 +134,10 @@ export default function RepositoryPage({
         <div className="min-w-0">
           <h3 className="text-xl font-bold font-serif text-slate-900">Certificate Repository</h3>
           <p className="text-xs text-slate-500 mt-1">Manage, search, download PDF, or resend notifications for all issued certificates.</p>
-          {selectedCerts.size === 0 && <p className="hidden md:flex text-xs text-emerald-600 mt-1 font-medium items-center gap-1 animate-pulse">💡 Tip: Click and drag your mouse over rows to select them.</p>}
+          {canRevoke && selectedCerts.size === 0 && <p className="hidden md:flex text-xs text-emerald-600 mt-1 font-medium items-center gap-1 animate-pulse">💡 Tip: Click and drag your mouse over rows to select them.</p>}
         </div>
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full md:w-auto">
-          {selectedCerts.size > 0 && (
+          {canRevoke && selectedCerts.size > 0 && (
             <button
               onClick={handleBulkDelete}
               className="w-full sm:w-auto justify-center px-4 py-2.5 sm:py-2 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-xl shadow transition-colors flex items-center gap-2 animate-fade-in"
@@ -183,13 +186,13 @@ export default function RepositoryPage({
                 className={`p-4 space-y-3 ${selectedCerts.has(cert.cert_id) ? 'bg-brand-50/70 border-l-4 border-brand-500' : 'border-l-4 border-transparent'}`}
               >
                 <div className="flex items-start gap-3">
-                  <input
+                  {canRevoke && <input
                     type="checkbox"
                     aria-label={`Select ${cert.cert_id}`}
                     checked={selectedCerts.has(cert.cert_id)}
                     onChange={(e) => handleSelectOne(cert.cert_id, e.target.checked)}
                     className="mt-1 w-4 h-4 text-brand-600 border-slate-300 rounded focus:ring-brand-500 shrink-0"
-                  />
+                  />}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <p className="font-semibold text-slate-900 truncate">{cert.recipient_name}</p>
@@ -237,14 +240,14 @@ export default function RepositoryPage({
                   >
                     <Send className="w-4 h-4" />
                   </button>
-                  <button
+                  {canRevoke && <button
                     disabled={cert.status === 'Revoked'}
                     onClick={() => onRevoke(cert.cert_id)}
                     className="p-2 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition inline-flex disabled:opacity-40"
                     title="Revoke Certificate"
                   >
                     <Trash2 className="w-4 h-4" />
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))
@@ -256,14 +259,14 @@ export default function RepositoryPage({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 text-slate-600 text-xs font-semibold uppercase border-b border-slate-200">
-                  <th className="p-4 w-12 transition-all animate-fade-in">
+                  {canRevoke && <th className="p-4 w-12 transition-all animate-fade-in">
                     <input 
                       type="checkbox" 
                       checked={allCurrentSelected}
                       onChange={handleSelectAll}
                       className="w-4 h-4 text-brand-600 border-slate-300 rounded focus:ring-brand-500 cursor-pointer"
                     />
-                  </th>
+                  </th>}
                 <th className="p-4">Certificate ID</th>
                 <th className="p-4">Recipient</th>
                 <th className="p-4">Event & Role</th>
@@ -275,7 +278,7 @@ export default function RepositoryPage({
             <tbody className="divide-y divide-slate-100 text-sm">
               {currentCertificates.length === 0 ? (
                 <tr>
-                  <td colSpan="7" className="text-center py-12 text-slate-400">
+                  <td colSpan={canRevoke ? 7 : 6} className="text-center py-12 text-slate-400">
                     {pending ? 'Loading certificates...' : loadError || 'No certificates found matching criteria.'}
                   </td>
                 </tr>
@@ -286,16 +289,16 @@ export default function RepositoryPage({
                     onMouseDown={(e) => handleMouseDown(e, cert.cert_id, index)}
                     onMouseEnter={() => handleMouseEnter(index)}
                     onDoubleClick={() => setPreviewCert(cert)}
-                    className={`hover:bg-slate-50/80 transition cursor-default select-none ${selectedCerts.has(cert.cert_id) ? 'bg-brand-50 border-l-4 border-brand-500' : 'border-l-4 border-transparent'}`}
+                    className={`hover:bg-slate-50/80 transition cursor-default select-none ${canRevoke && selectedCerts.has(cert.cert_id) ? 'bg-brand-50 border-l-4 border-brand-500' : 'border-l-4 border-transparent'}`}
                   >
-                      <td className="p-4 transition-all animate-fade-in">
+                      {canRevoke && <td className="p-4 transition-all animate-fade-in">
                         <input 
                           type="checkbox"
                           checked={selectedCerts.has(cert.cert_id)}
                           onChange={(e) => handleSelectOne(cert.cert_id, e.target.checked)}
                           className="w-4 h-4 text-brand-600 border-slate-300 rounded focus:ring-brand-500 cursor-pointer"
                         />
-                      </td>
+                      </td>}
                     <td className="p-4 font-mono font-medium text-brand-600">{cert.cert_id}</td>
                     <td className="p-4">
                       <p className="font-semibold text-slate-900">{cert.recipient_name}</p>
@@ -345,7 +348,7 @@ export default function RepositoryPage({
                       >
                         <Send className="w-4 h-4" />
                       </button>
-                      <button 
+                      {canRevoke && <button 
                         data-testid={`revoke-${cert.cert_id}`}
                         disabled={cert.status === 'Revoked'}
                         onClick={() => onRevoke(cert.cert_id)}
@@ -353,7 +356,7 @@ export default function RepositoryPage({
                         title="Revoke Certificate"
                       >
                         <Trash2 className="w-4 h-4" />
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 ))
