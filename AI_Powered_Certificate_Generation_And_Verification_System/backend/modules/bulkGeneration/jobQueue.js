@@ -9,6 +9,7 @@ const { invertMapping } = require('./validationEngine');
 const { deliverCertificate } = require('../../services/certificateEmailService');
 const { acquireSlot } = require('../../services/workload');
 const { generateCertId } = require('../../utils/helpers');
+const { encryptField, blindIndex } = require('../../utils/crypto');
 const config = require('../../config/security');
 const now = () => new Date().toISOString();
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -102,7 +103,9 @@ async function processRecord(db, job, record, owner) {
   const certificate = {
     issuance_key: record._id, organization_id: job.organization_id, created_by: job.created_by,
     cert_id: certId, event_id: job.event_id, event_title: values.event_title, event_category: values.event_category,
-    template_id: job.template_id, recipient_name: values.recipient_name, recipient_email: values.email,
+    template_id: job.template_id, recipient_name: values.recipient_name,
+    recipient_email: values.email ? encryptField(values.email) : '',
+    recipient_email_hash: values.email ? blindIndex(values.email) : null,
     role: values.rank, grade: values.score || 'Completed Successfully', issue_date: values.issue_date,
     issuer_name: values.issuer_name, issuer_title: values.issuer_title,
     verification_url: values.verification_url, qr_code_b64: qr.replace(/^data:image\/png;base64,/, ''),

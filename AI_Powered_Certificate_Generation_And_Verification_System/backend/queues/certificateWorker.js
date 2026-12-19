@@ -24,6 +24,7 @@ const { invertMapping } = require('../modules/bulkGeneration/validationEngine');
 const { deliverCertificate } = require('../services/certificateEmailService');
 const storageService = require('../services/storageService');
 const { generateCertId } = require('../utils/helpers');
+const { encryptField, blindIndex } = require('../utils/crypto');
 const { addEmailJob } = require('./index');
 
 const now = () => new Date().toISOString();
@@ -123,7 +124,8 @@ async function processRecord(db, jobDoc, record) {
     event_category: values.event_category,
     template_id: jobDoc.template_id,
     recipient_name: values.recipient_name,
-    recipient_email: values.email,
+    recipient_email: values.email ? encryptField(values.email) : '',
+    recipient_email_hash: values.email ? blindIndex(values.email) : null,
     role: values.rank,
     grade: values.score || 'Completed Successfully',
     issue_date: values.issue_date,

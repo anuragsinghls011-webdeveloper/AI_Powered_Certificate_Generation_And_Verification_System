@@ -52,7 +52,7 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
             <p
               className="text-sm sm:text-base md:text-xl text-slate-400 max-w-lg mb-8 sm:mb-10"
             >
-              CampusCert Pro automates bulk generation, verifies authenticity via blockchain-grade encryption, and handles multi-role workflows flawlessly.
+              CampusCert Pro automates bulk generation, protects sensitive data with AES-256 encryption and tamper-proof QR verification, and handles multi-role workflows flawlessly.
             </p>
             
             <div

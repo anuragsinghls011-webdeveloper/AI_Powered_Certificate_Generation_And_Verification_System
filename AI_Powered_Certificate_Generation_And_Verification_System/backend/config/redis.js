@@ -18,7 +18,7 @@ const isSecure = REDIS_URL.startsWith('rediss://');
 const baseOptions = {
   maxRetriesPerRequest: null,   // Required by BullMQ — it handles retries itself
   enableReadyCheck: true,
-  ...(isSecure ? { tls: { rejectUnauthorized: false } } : {}),
+  ...(isSecure ? { tls: { rejectUnauthorized: true } } : {}),
   retryStrategy(times) {
     // Exponential backoff: 500ms, 1s, 2s, … capped at 15s
     return Math.min(times * 500, 15000);
