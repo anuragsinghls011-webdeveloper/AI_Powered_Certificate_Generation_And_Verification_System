@@ -19,7 +19,7 @@ export default function AuthPages({ initialMode = 'login', onBack }) {
   }, []);
 
   return (
-    <div className="min-h-screen bg-slate-950 grid lg:grid-cols-2">
+    <div className="min-h-[100dvh] bg-slate-950 grid lg:grid-cols-2">
       {/* Left showcase */}
       <div className="hidden lg:flex flex-col justify-between p-12 bg-gradient-to-br from-brand-900 via-brand-700 to-indigo-800 text-white relative overflow-hidden">
         <div className="absolute -top-20 -right-24 opacity-10">
@@ -55,13 +55,13 @@ export default function AuthPages({ initialMode = 'login', onBack }) {
       </div>
 
       {/* Right panel */}
-      <div className="flex items-center justify-center p-6 md:p-12 bg-slate-50 relative">
+      <div className="flex items-center justify-center p-5 sm:p-8 md:p-12 bg-slate-50 relative min-h-[100dvh] lg:min-h-0">
         {onBack && (
-          <button onClick={onBack} className="absolute top-6 left-6 md:top-8 md:left-8 text-sm font-semibold text-slate-500 hover:text-brand-600 transition flex items-center gap-1">
+          <button onClick={onBack} className="absolute top-4 left-4 sm:top-6 sm:left-6 md:top-8 md:left-8 text-sm font-semibold text-slate-500 hover:text-brand-600 transition flex items-center gap-1 py-1">
             ← Back to Home
           </button>
         )}
-        <div className="w-full max-w-md mt-10 md:mt-0">
+        <div className="w-full max-w-md mt-12 sm:mt-10 md:mt-0">
           <div className="lg:hidden flex items-center gap-3 mb-6">
             <div className="p-2 bg-brand-600 text-white rounded-xl"><Award className="w-6 h-6" /></div>
             <h1 className="text-xl font-bold font-serif text-slate-900">CampusCert Pro</h1>

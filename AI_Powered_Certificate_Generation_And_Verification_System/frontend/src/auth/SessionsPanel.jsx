@@ -26,8 +26,8 @@ export default function SessionsPanel({ onClose }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4">
-      <div data-testid="sessions-modal" className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col overflow-hidden">
-        <div className="p-6 border-b border-slate-100 flex justify-between items-center">
+      <div data-testid="sessions-modal" className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl max-w-2xl w-full max-h-[88dvh] flex flex-col overflow-hidden">
+        <div className="p-4 sm:p-6 border-b border-slate-100 flex justify-between items-center gap-3">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-indigo-600 text-white rounded-xl"><Monitor className="w-5 h-5" /></div>
             <div>
@@ -53,7 +53,7 @@ export default function SessionsPanel({ onClose }) {
                   {s.revoke_reason && <span className="text-[10px] text-slate-500 italic">({s.revoke_reason})</span>}
                 </div>
                 <p className="text-sm text-slate-700 mt-1 truncate" title={s.user_agent}>{shortUA(s.user_agent)}</p>
-                <div className="flex items-center gap-4 text-[11px] text-slate-500 mt-2">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 mt-2">
                   <span className="flex items-center gap-1"><MapPin className="w-3 h-3" /> {s.ip || 'unknown'}</span>
                   <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> Created {new Date(s.created_at).toLocaleString()}</span>
                 </div>

@@ -77,7 +77,68 @@ export default function TeamPage({ apiBase }) {
       </div>
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {loading ? (
+            <div className="p-8 text-center text-sm text-slate-400">Loading members...</div>
+          ) : members.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-400">No members found.</div>
+          ) : (
+            members.map(m => (
+              <div key={m.user_id} className="p-4 space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-brand-100 flex items-center justify-center text-brand-700 font-bold shrink-0">
+                    {m.user?.name?.charAt(0).toUpperCase() || '?'}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-slate-900 flex items-center gap-2">
+                      <span className="truncate">{m.user?.name || 'Unknown User'}</span>
+                      {m.user_id === user.id && <span className="text-[10px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded uppercase font-bold tracking-wider shrink-0">You</span>}
+                    </div>
+                    <div className="text-xs text-slate-500 truncate">{m.user?.email}</div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    {getRoleBadge(m.role)}
+                    <span className="flex items-center gap-1 text-xs text-emerald-600 font-medium">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Active
+                    </span>
+                  </div>
+                  {membership.role === 'super_admin' && (
+                    <div className="flex items-center gap-2">
+                      <div className="inline-block relative">
+                        <select
+                          className="appearance-none bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-700 pr-7 focus:outline-none focus:border-brand-500 cursor-pointer"
+                          value={m.role}
+                          onChange={(e) => handleRoleChange(m.user_id, e.target.value)}
+                        >
+                          <option value="super_admin">Super Admin</option>
+                          <option value="admin">Admin</option>
+                          <option value="editor">Editor</option>
+                          <option value="viewer">Viewer</option>
+                        </select>
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-2 pointer-events-none" />
+                      </div>
+                      {m.user_id !== user.id && (
+                        <button
+                          onClick={() => handleRemoveMember(m.user_id)}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                          title="Remove Member"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider font-semibold text-slate-500">
@@ -198,7 +259,7 @@ function InviteModal({ apiBase, onClose, onSuccess, membership }) {
   if (successData) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
-        <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 animate-in zoom-in-95 duration-200 text-center">
+        <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-6 animate-in zoom-in-95 duration-200 text-center">
           <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4">
             <CheckCircle2 className="w-8 h-8" />
           </div>
@@ -226,7 +287,7 @@ function InviteModal({ apiBase, onClose, onSuccess, membership }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 animate-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-6 animate-in zoom-in-95 duration-200">
         <h3 className="text-xl font-bold font-serif text-slate-900 mb-1">Invite Team Member</h3>
         <p className="text-sm text-slate-500 mb-6">Send an invitation to join your workspace.</p>
         

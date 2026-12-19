@@ -55,7 +55,7 @@ export default function Toolbar({
         value={currentId || ''}
         onChange={(e) => onPickTemplate(e.target.value)}
         title="Switch template"
-        className="px-3 py-2 rounded-lg border border-slate-200 text-sm font-semibold bg-white min-w-[11rem] max-w-[16rem] focus:outline-none focus:border-brand-600"
+        className="px-3 py-2 rounded-lg border border-slate-200 text-sm font-semibold bg-white min-w-0 flex-1 sm:flex-none sm:min-w-[11rem] max-w-full sm:max-w-[16rem] focus:outline-none focus:border-brand-600"
       >
         <option value="">Unsaved design</option>
         {templates.map((t) => (

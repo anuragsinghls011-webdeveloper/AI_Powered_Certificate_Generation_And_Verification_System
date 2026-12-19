@@ -91,30 +91,30 @@ export default function VerifyPage({ apiBase }) {
   };
 
   return (
-    <div data-testid="verify-portal-view" className="space-y-8 max-w-3xl mx-auto">
-      <div className="bg-white p-8 rounded-3xl shadow-sm border border-slate-200 text-center">
-        <div className="inline-flex p-4 bg-emerald-50 text-emerald-600 rounded-2xl mb-4">
-          <ShieldCheck className="w-10 h-10" />
+    <div data-testid="verify-portal-view" className="space-y-6 sm:space-y-8 max-w-3xl mx-auto">
+      <div className="bg-white p-5 sm:p-8 rounded-2xl sm:rounded-3xl shadow-sm border border-slate-200 text-center">
+        <div className="inline-flex p-3 sm:p-4 bg-emerald-50 text-emerald-600 rounded-2xl mb-4">
+          <ShieldCheck className="w-8 h-8 sm:w-10 sm:h-10" />
         </div>
-        <h3 className="text-2xl font-bold font-serif text-slate-900">Official Certificate Verification Portal</h3>
-        <p className="text-sm text-slate-500 mt-2 max-w-lg mx-auto">
+        <h3 className="text-xl sm:text-2xl font-bold font-serif text-slate-900">Official Certificate Verification Portal</h3>
+        <p className="text-xs sm:text-sm text-slate-500 mt-2 max-w-lg mx-auto">
           Employers, academic institutions, and organizations can instantly verify the authenticity of any college certificate issued on our platform.
         </p>
 
-        <form onSubmit={handleVerifyCertificate} className="mt-6 flex gap-3 max-w-lg mx-auto">
+        <form onSubmit={handleVerifyCertificate} className="mt-6 flex flex-col sm:flex-row gap-3 max-w-lg mx-auto">
           <input 
             data-testid="verify-input-id"
             type="text" 
             value={verifySearchId}
             onChange={e => setVerifySearchId(e.target.value)}
             placeholder="Enter Certificate ID (e.g. CERT-2025-XXXX)" 
-            className="flex-1 px-4 py-3 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none focus:border-brand-600 shadow-sm"
+            className="flex-1 min-w-0 px-4 py-3 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none focus:border-brand-600 shadow-sm"
           />
           <button 
             data-testid="verify-submit-btn"
             type="submit" 
             disabled={loading}
-            className="px-6 py-3 bg-emerald-600 text-white font-semibold rounded-xl hover:bg-emerald-700 transition shadow disabled:opacity-60 flex items-center justify-center gap-2"
+            className="w-full sm:w-auto px-6 py-3 bg-emerald-600 text-white font-semibold rounded-xl hover:bg-emerald-700 transition shadow disabled:opacity-60 flex items-center justify-center gap-2 whitespace-nowrap"
           >
             {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : null}
             <span>{loading ? 'Verifying…' : 'Verify Now'}</span>
@@ -130,18 +130,20 @@ export default function VerifyPage({ apiBase }) {
       </div>
 
       {verifiedCert && (
-        <div data-testid="verify-success-card" className={`bg-white p-8 rounded-3xl shadow-lg border-2 relative overflow-hidden ${revoked ? 'border-rose-500' : 'border-emerald-500'}`}>
-          <div className={`absolute top-0 right-0 text-white text-xs font-bold uppercase tracking-wider px-6 py-2 rounded-bl-2xl flex items-center gap-1.5 ${revoked ? 'bg-rose-600' : 'bg-emerald-500'}`}>
-            {revoked ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />} {revoked ? 'Revoked' : 'Authentic & Verified'}
+        <div data-testid="verify-success-card" className={`bg-white p-5 sm:p-8 rounded-2xl sm:rounded-3xl shadow-lg border-2 relative overflow-hidden ${revoked ? 'border-rose-500' : 'border-emerald-500'}`}>
+          <div className="flex justify-center sm:justify-end -mx-5 -mt-5 mb-5 sm:mx-0 sm:mt-0 sm:mb-0">
+            <div className={`w-full sm:w-auto justify-center sm:absolute sm:top-0 sm:right-0 text-white text-xs font-bold uppercase tracking-wider px-5 sm:px-6 py-2 sm:rounded-bl-2xl flex items-center gap-1.5 ${revoked ? 'bg-rose-600' : 'bg-emerald-500'}`}>
+              {revoked ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />} {revoked ? 'Revoked' : 'Authentic & Verified'}
+            </div>
           </div>
           
-          <div className="flex flex-col md:flex-row gap-6 items-center border-b border-slate-100 pb-6">
-            <div className="bg-slate-100 p-3 rounded-2xl border border-slate-200">
-              <img src={`data:image/png;base64,${verifiedCert.qr_code_b64}`} alt="QR Code" className="w-32 h-32 object-contain" />
+          <div className="flex flex-col md:flex-row gap-5 sm:gap-6 items-center text-center md:text-left border-b border-slate-100 pb-6">
+            <div className="bg-slate-100 p-3 rounded-2xl border border-slate-200 shrink-0">
+              <img src={`data:image/png;base64,${verifiedCert.qr_code_b64}`} alt="QR Code" className="w-28 h-28 sm:w-32 sm:h-32 object-contain" />
             </div>
-            <div>
-              <span className="text-xs font-mono bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-md">{verifiedCert.cert_id}</span>
-              <h4 className="text-2xl font-bold font-serif text-slate-900 mt-2">{verifiedCert.recipient_name}</h4>
+            <div className="min-w-0 max-w-full">
+              <span className="inline-block text-xs font-mono bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-md break-all">{verifiedCert.cert_id}</span>
+              <h4 className="text-xl sm:text-2xl font-bold font-serif text-slate-900 mt-2 break-words">{verifiedCert.recipient_name}</h4>
               <p className="text-xs text-slate-400 mt-1">Issued Date: {verifiedCert.issue_date}</p>
             </div>
           </div>
