@@ -33,7 +33,7 @@ export default function UserMenu() {
           <ChevronDown className="w-3 h-3 opacity-70" />
         </button>
         {open && (
-          <div data-testid="user-menu-dropdown" className="absolute right-0 top-full mt-2 w-72 bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50">
+          <div data-testid="user-menu-dropdown" className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1.5rem)] bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50">
             <div className="p-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-brand-600 text-white grid place-items-center font-bold">{initials}</div>

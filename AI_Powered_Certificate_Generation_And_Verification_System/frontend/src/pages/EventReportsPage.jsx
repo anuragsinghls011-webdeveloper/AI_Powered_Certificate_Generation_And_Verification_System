@@ -20,7 +20,7 @@ function ReportsContent({ organizationId }) {
       <div className="flex items-start gap-4">
         <div className="p-3 rounded-xl bg-brand-100 text-brand-700 shrink-0"><FileSpreadsheet className="w-6 h-6" aria-hidden="true" /></div>
         <div className="min-w-0">
-          <h1 data-testid="reports-heading" className="text-4xl sm:text-5xl font-bold font-serif tracking-tight text-slate-900">Event Reports</h1>
+          <h1 data-testid="reports-heading" className="text-2xl sm:text-4xl md:text-5xl font-bold font-serif tracking-tight text-slate-900">Event Reports</h1>
           <p data-testid="reports-description" className="text-sm sm:text-base text-slate-600 mt-3">Select an event. Download the details that matter.</p>
         </div>
       </div>

@@ -6,19 +6,19 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
     <div className="relative bg-slate-950 font-sans text-slate-100 pb-0 flex flex-col">
       
       {/* Navbar fixed */}
-      <nav className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-6 py-4 md:px-8 md:py-6 bg-slate-950/80 backdrop-blur-md border-b border-white/10 transition-all">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-xl bg-brand-600 text-white shadow-lg shadow-brand-600/30">
+      <nav className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between gap-2 px-4 py-3 md:px-8 md:py-5 bg-slate-950/85 backdrop-blur-md border-b border-white/10 transition-all">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="p-1.5 sm:p-2 rounded-xl bg-brand-600 text-white shadow-lg shadow-brand-600/30 shrink-0">
             <Award className="w-5 h-5 md:w-6 md:h-6" />
           </div>
-          <span className="text-lg md:text-xl font-bold font-serif text-white">CampusCert Pro</span>
+          <span className="text-base sm:text-lg md:text-xl font-bold font-serif text-white truncate">CampusCert Pro</span>
         </div>
-        <div className="flex items-center gap-3 md:gap-4">
-          <button onClick={onVerify} className="px-3 py-2 md:px-4 md:py-2 text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4" /> Verify
+        <div className="flex items-center gap-1.5 sm:gap-3 md:gap-4 shrink-0">
+          <button onClick={onVerify} aria-label="Verify Certificate" className="px-2 sm:px-3 py-2 md:px-4 text-xs sm:text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition flex items-center gap-1.5 whitespace-nowrap">
+            <ShieldCheck className="w-4 h-4 shrink-0" /> <span className="hidden sm:inline">Verify</span>
           </button>
-          <button onClick={onLogin} className="px-3 py-2 md:px-4 md:py-2 text-sm font-semibold text-slate-300 hover:text-white transition">Sign In</button>
-          <button onClick={onRegister} className="px-4 py-2 text-sm font-bold bg-white text-slate-900 rounded-lg hover:bg-slate-200 transition shadow-md hover:shadow-lg">Get Started</button>
+          <button onClick={onLogin} className="px-2 sm:px-3 py-2 md:px-4 text-xs sm:text-sm font-semibold text-slate-300 hover:text-white transition whitespace-nowrap">Sign In</button>
+          <button onClick={onRegister} className="px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold bg-white text-slate-900 rounded-lg hover:bg-slate-200 transition shadow-md hover:shadow-lg whitespace-nowrap">Get Started</button>
         </div>
       </nav>
 
@@ -31,37 +31,37 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
       </div>
 
       {/* 1. Hero Section */}
-      <div className="relative min-h-screen flex flex-col items-center justify-center px-4 overflow-hidden" style={{ perspective: '1200px' }}>
+      <div className="relative min-h-[100dvh] flex flex-col items-center justify-center px-4 pt-24 pb-12 sm:pt-28 overflow-hidden" style={{ perspective: '1200px' }}>
         <div
-          className="relative z-10 grid lg:grid-cols-2 gap-12 items-center max-w-7xl mx-auto mt-16 w-full px-4 lg:px-8"
+          className="relative z-10 grid lg:grid-cols-2 gap-10 lg:gap-12 items-center max-w-7xl mx-auto w-full px-1 sm:px-4 lg:px-8"
         >
           <div className="flex flex-col items-center lg:items-start text-center lg:text-left">
             <div
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 backdrop-blur-md mb-8"
+              className="inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-white/5 border border-white/10 backdrop-blur-md mb-6 sm:mb-8 max-w-full"
             >
-              <Zap className="w-4 h-4 text-brand-400" />
+              <Zap className="w-4 h-4 text-brand-400 shrink-0" />
               <span className="text-xs md:text-sm font-medium text-slate-300">The new standard in credential management</span>
             </div>
             
             <h1
-              className="text-4xl md:text-6xl lg:text-7xl font-bold font-serif leading-tight mb-6 bg-clip-text text-transparent bg-gradient-to-br from-white via-slate-200 to-slate-500"
+              className="text-3xl sm:text-4xl md:text-6xl lg:text-7xl font-bold font-serif leading-tight mb-5 sm:mb-6 bg-clip-text text-transparent bg-gradient-to-br from-white via-slate-200 to-slate-500"
             >
               Issue secure certificates <br className="hidden lg:block"/> at the speed of light.
             </h1>
             
             <p
-              className="text-base md:text-xl text-slate-400 max-w-lg mb-10"
+              className="text-sm sm:text-base md:text-xl text-slate-400 max-w-lg mb-8 sm:mb-10"
             >
               CampusCert Pro automates bulk generation, verifies authenticity via blockchain-grade encryption, and handles multi-role workflows flawlessly.
             </p>
             
             <div
-              className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto"
+              className="flex flex-col sm:flex-row gap-3 sm:gap-4 w-full sm:w-auto"
             >
-              <button onClick={onRegister} className="px-8 py-4 bg-brand-600 text-white rounded-xl font-bold text-lg hover:bg-brand-700 transition flex items-center justify-center gap-2 shadow-lg shadow-brand-600/25">
+              <button onClick={onRegister} className="w-full sm:w-auto px-6 sm:px-8 py-3.5 sm:py-4 bg-brand-600 text-white rounded-xl font-bold text-base sm:text-lg hover:bg-brand-700 transition flex items-center justify-center gap-2 shadow-lg shadow-brand-600/25">
                 Start Building <ArrowRight className="w-5 h-5" />
               </button>
-              <button onClick={onLogin} className="px-8 py-4 bg-white/5 text-white border border-white/10 rounded-xl font-bold text-lg hover:bg-white/10 transition backdrop-blur-sm">
+              <button onClick={onLogin} className="w-full sm:w-auto px-6 sm:px-8 py-3.5 sm:py-4 bg-white/5 text-white border border-white/10 rounded-xl font-bold text-base sm:text-lg hover:bg-white/10 transition backdrop-blur-sm">
                 Sign In to Workspace
               </button>
             </div>
@@ -109,22 +109,22 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
       </div>
 
       {/* 2. Features Section (3D Scroll) */}
-      <div className="relative z-10 min-h-screen flex items-center justify-center px-4 py-32" style={{ perspective: '1200px' }}>
+      <div className="relative z-10 lg:min-h-screen flex items-center justify-center px-4 py-14 sm:py-20 lg:py-32" style={{ perspective: '1200px' }}>
         <div
-          className="grid md:grid-cols-3 gap-6 md:gap-8 max-w-6xl mx-auto w-full"
+          className="grid md:grid-cols-3 gap-5 md:gap-8 max-w-6xl mx-auto w-full"
         >
           {[
             { icon: Zap, title: "Lightning Fast Bulk", desc: "Generate thousands of personalized PDFs in seconds using smart tags and drag-and-drop CSV data mapping." },
             { icon: ShieldCheck, title: "Tamper-Proof Verification", desc: "Every certificate contains a unique cryptographic signature and scannable QR code for instant global verification." },
             { icon: KeyRound, title: "Enterprise RBAC", desc: "Invite team members with granular roles (Viewer, Editor, Admin) and manage multiple organization workspaces." }
           ].map((feat, i) => (
-            <div key={i} className="group relative p-8 rounded-3xl bg-slate-900/50 border border-white/10 backdrop-blur-xl hover:bg-slate-800/80 transition duration-500 overflow-hidden shadow-2xl">
+            <div key={i} className="group relative p-6 sm:p-8 rounded-2xl sm:rounded-3xl bg-slate-900/50 border border-white/10 backdrop-blur-xl hover:bg-slate-800/80 transition duration-500 overflow-hidden shadow-2xl">
               <div className="absolute inset-0 bg-gradient-to-br from-brand-500/10 to-transparent opacity-0 group-hover:opacity-100 transition duration-500" />
               <div className="relative z-10">
-                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-600 to-brand-800 flex items-center justify-center mb-6 shadow-lg shadow-brand-900/50">
-                  <feat.icon className="w-7 h-7 text-white" />
+                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-brand-600 to-brand-800 flex items-center justify-center mb-5 sm:mb-6 shadow-lg shadow-brand-900/50">
+                  <feat.icon className="w-6 h-6 sm:w-7 sm:h-7 text-white" />
                 </div>
-                <h3 className="text-xl md:text-2xl font-bold font-serif text-white mb-3">{feat.title}</h3>
+                <h3 className="text-xl md:text-2xl font-bold font-serif text-white mb-2.5 sm:mb-3">{feat.title}</h3>
                 <p className="text-sm md:text-base text-slate-400 leading-relaxed">{feat.desc}</p>
               </div>
             </div>
@@ -133,20 +133,20 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
       </div>
 
       {/* 3. CTA Section */}
-      <div className="relative z-10 min-h-screen flex items-center justify-center px-4 pb-20">
+      <div className="relative z-10 lg:min-h-screen flex items-center justify-center px-4 py-12 sm:py-16 pb-16 sm:pb-20">
         <div
-          className="max-w-4xl mx-auto w-full p-8 md:p-20 rounded-[3rem] bg-gradient-to-br from-brand-900 via-brand-800 to-indigo-900 text-center relative overflow-hidden border border-white/10 shadow-2xl shadow-brand-900/40"
+          className="max-w-4xl mx-auto w-full p-6 sm:p-10 md:p-20 rounded-3xl md:rounded-[3rem] bg-gradient-to-br from-brand-900 via-brand-800 to-indigo-900 text-center relative overflow-hidden border border-white/10 shadow-2xl shadow-brand-900/40"
         >
           <div className="absolute -top-24 -right-24 opacity-10">
             <Award className="w-72 h-72 md:w-96 md:h-96" />
           </div>
           <div className="relative z-10">
-            <h2 className="text-3xl md:text-5xl font-bold font-serif text-white mb-6">Ready to upgrade your credentials?</h2>
-            <p className="text-lg md:text-xl text-slate-300 mb-10 max-w-2xl mx-auto">Join thousands of organizations issuing secure, stunning certificates with CampusCert Pro.</p>
-            <button onClick={onRegister} className="w-full sm:w-auto px-10 py-5 bg-white text-brand-900 rounded-2xl font-bold text-lg md:text-xl hover:bg-slate-100 transition shadow-xl inline-flex items-center justify-center gap-3 hover:scale-105 active:scale-95 duration-200">
-              Create your free account <ArrowRight className="w-6 h-6" />
+            <h2 className="text-2xl sm:text-3xl md:text-5xl font-bold font-serif text-white mb-4 sm:mb-6">Ready to upgrade your credentials?</h2>
+            <p className="text-sm sm:text-lg md:text-xl text-slate-300 mb-8 sm:mb-10 max-w-2xl mx-auto">Join thousands of organizations issuing secure, stunning certificates with CampusCert Pro.</p>
+            <button onClick={onRegister} className="w-full sm:w-auto px-6 sm:px-10 py-4 sm:py-5 bg-white text-brand-900 rounded-2xl font-bold text-base sm:text-lg md:text-xl hover:bg-slate-100 transition shadow-xl inline-flex items-center justify-center gap-2 sm:gap-3 hover:scale-105 active:scale-95 duration-200">
+              Create your free account <ArrowRight className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
             </button>
-            <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 text-sm text-brand-200">
+            <div className="mt-6 sm:mt-8 flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-6 text-xs sm:text-sm text-brand-200">
               <span className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/> No credit card required</span>
               <span className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/> Setup in 2 minutes</span>
             </div>

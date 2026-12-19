@@ -127,23 +127,23 @@ export default function RepositoryPage({
 
   return (
     <div data-testid="repository-view" className="space-y-6">
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col md:flex-row justify-between items-center gap-4">
-        <div>
+      <div className="bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-4">
+        <div className="min-w-0">
           <h3 className="text-xl font-bold font-serif text-slate-900">Certificate Repository</h3>
           <p className="text-xs text-slate-500 mt-1">Manage, search, download PDF, or resend notifications for all issued certificates.</p>
-          {selectedCerts.size === 0 && <p className="text-xs text-emerald-600 mt-1 font-medium flex items-center gap-1 animate-pulse">💡 Tip: Click and drag your mouse over rows to select them.</p>}
+          {selectedCerts.size === 0 && <p className="hidden md:flex text-xs text-emerald-600 mt-1 font-medium items-center gap-1 animate-pulse">💡 Tip: Click and drag your mouse over rows to select them.</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full md:w-auto">
           {selectedCerts.size > 0 && (
             <button
               onClick={handleBulkDelete}
-              className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-xl shadow transition-colors flex items-center gap-2 animate-fade-in"
+              className="w-full sm:w-auto justify-center px-4 py-2.5 sm:py-2 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-xl shadow transition-colors flex items-center gap-2 animate-fade-in"
             >
               <Trash2 className="w-4 h-4" />
               Revoke Selected ({selectedCerts.size})
             </button>
           )}
-          <div className="relative flex-1 md:w-64">
+          <div className="relative flex-1 md:w-64 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
             <input 
               data-testid="repo-search-input"
@@ -158,7 +158,7 @@ export default function RepositoryPage({
             data-testid="repo-event-filter"
             value={filterEvent}
             onChange={e => { setFilterEvent(e.target.value); setCurrentPage(1); }}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:border-brand-600"
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:border-brand-600"
           >
             <option value="">All Events</option>
             {events.map(ev => (
@@ -168,9 +168,91 @@ export default function RepositoryPage({
         </div>
       </div>
 
-      {/* Certificates Table */}
+      {/* Certificates Table (Desktop) & Cards (Mobile) */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Card List */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {currentCertificates.length === 0 ? (
+            <div className="text-center py-10 px-4 text-sm text-slate-400">
+              {pending ? 'Loading certificates...' : loadError || 'No certificates found matching criteria.'}
+            </div>
+          ) : (
+            currentCertificates.map((cert) => (
+              <div
+                key={cert.cert_id}
+                className={`p-4 space-y-3 ${selectedCerts.has(cert.cert_id) ? 'bg-brand-50/70 border-l-4 border-brand-500' : 'border-l-4 border-transparent'}`}
+              >
+                <div className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${cert.cert_id}`}
+                    checked={selectedCerts.has(cert.cert_id)}
+                    onChange={(e) => handleSelectOne(cert.cert_id, e.target.checked)}
+                    className="mt-1 w-4 h-4 text-brand-600 border-slate-300 rounded focus:ring-brand-500 shrink-0"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-slate-900 truncate">{cert.recipient_name}</p>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                        cert.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                      }`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${cert.status === 'Active' ? 'bg-emerald-600' : 'bg-rose-600'}`}></span>
+                        {cert.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 truncate">{cert.recipient_email}</p>
+                    <p className="text-xs font-mono font-medium text-brand-600 mt-1 break-all">{cert.cert_id}</p>
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-600">
+                      <span className="font-medium truncate max-w-[180px]">{cert.event_title}</span>
+                      <span className="bg-brand-50 text-brand-700 px-2 py-0.5 rounded font-medium">{cert.role}</span>
+                      <span className="text-slate-400">{cert.issue_date}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    onClick={() => setPreviewCert(cert)}
+                    className="px-3 py-2 text-xs font-semibold text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg transition inline-flex items-center gap-1.5"
+                    title="Preview Certificate"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> Preview
+                  </button>
+                  <button
+                    disabled={cert.status === 'Revoked'}
+                    onClick={() => {
+                      import('../services/api').then(module => {
+                        module.downloadCertificatePdf(cert.cert_id);
+                      });
+                    }}
+                    className="p-2 text-emerald-600 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition inline-flex disabled:opacity-40"
+                    title="Download PDF"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+                  <button
+                    disabled={cert.status === 'Revoked'}
+                    onClick={() => onSendEmail(cert.cert_id)}
+                    className="p-2 text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition inline-flex disabled:opacity-40"
+                    title="Send Certificate Email"
+                  >
+                    <Send className="w-4 h-4" />
+                  </button>
+                  <button
+                    disabled={cert.status === 'Revoked'}
+                    onClick={() => onRevoke(cert.cert_id)}
+                    className="p-2 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition inline-flex disabled:opacity-40"
+                    title="Revoke Certificate"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 text-slate-600 text-xs font-semibold uppercase border-b border-slate-200">
@@ -281,8 +363,8 @@ export default function RepositoryPage({
         </div>
         {/* Pagination Controls */}
         {totalPages > 1 && (
-          <div className="bg-slate-50 border-t border-slate-200 p-4 flex items-center justify-between">
-            <span className="text-xs text-slate-500 font-medium">
+          <div className="bg-slate-50 border-t border-slate-200 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <span className="text-xs text-slate-500 font-medium text-center sm:text-left">
               Showing {(currentPage - 1) * itemsPerPage + 1} to {Math.min(currentPage * itemsPerPage, result.total)} of {result.total} certificates
             </span>
             <div className="flex gap-2">

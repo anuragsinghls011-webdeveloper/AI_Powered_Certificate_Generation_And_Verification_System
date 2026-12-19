@@ -9,10 +9,10 @@ export default function EventsPage({
   setBulkData, bulkData, setActiveTab
 }) {
   return (
-    <div data-testid="events-view" className="space-y-8">
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+    <div data-testid="events-view" className="space-y-6 sm:space-y-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
         {/* Create Event Form */}
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200">
           <h3 className="text-lg font-bold font-serif text-slate-900 mb-4 flex items-center gap-2">
             <Calendar className="w-5 h-5 text-brand-600" /> Create New Event
           </h3>
@@ -100,19 +100,19 @@ export default function EventsPage({
         </div>
 
         {/* Events List */}
-        <div className="lg:col-span-2 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-          <h3 className="text-lg font-bold font-serif text-slate-900 mb-6 flex items-center gap-2">
-            <Layers className="w-5 h-5 text-brand-600" /> College Events Catalog ({events.length})
+        <div className="lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200 min-w-0">
+          <h3 className="text-lg font-bold font-serif text-slate-900 mb-5 sm:mb-6 flex items-center gap-2">
+            <Layers className="w-5 h-5 text-brand-600 shrink-0" /> College Events Catalog ({events.length})
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {events.map((ev) => (
-              <div data-testid={`event-card-${ev.id}`} key={ev.id} className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 hover:border-brand-300 transition flex flex-col justify-between">
+              <div data-testid={`event-card-${ev.id}`} key={ev.id} className="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-slate-50/50 hover:border-brand-300 transition flex flex-col justify-between min-w-0">
                 <div>
-                  <div className="flex justify-between items-center mb-2">
-                    <span className="text-xs font-semibold bg-brand-100 text-brand-800 px-2.5 py-1 rounded-md">{ev.category}</span>
-                    <span data-testid={`event-date-${ev.id}`} className="text-xs text-slate-500">{ev.date}</span>
+                  <div className="flex justify-between items-center gap-2 mb-2">
+                    <span className="text-xs font-semibold bg-brand-100 text-brand-800 px-2.5 py-1 rounded-md truncate">{ev.category}</span>
+                    <span data-testid={`event-date-${ev.id}`} className="text-xs text-slate-500 whitespace-nowrap shrink-0">{ev.date}</span>
                   </div>
-                  <h4 data-testid={`event-title-${ev.id}`} className="font-bold text-slate-900 text-base break-all">{ev.title}</h4>
+                  <h4 data-testid={`event-title-${ev.id}`} className="font-bold text-slate-900 text-base break-words">{ev.title}</h4>
                   <p className="text-xs text-slate-600 mt-1">{ev.description || 'No description provided.'}</p>
                   <p className="text-xs text-slate-500 mt-3 flex items-center gap-1 font-medium"><Building2 className="w-3.5 h-3.5" /> {ev.organizer} ({ev.location})</p>
                   <div className="flex flex-wrap items-center gap-2 mt-4">

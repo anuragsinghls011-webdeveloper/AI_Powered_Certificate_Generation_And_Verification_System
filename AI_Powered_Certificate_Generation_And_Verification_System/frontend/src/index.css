@@ -3,12 +3,25 @@
 @tailwind utilities;
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     font-family: 'Inter', sans-serif;
   }
   h1, h2, h3, .font-serif {
     font-family: 'Playfair Display', serif;
   }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
