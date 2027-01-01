@@ -41,12 +41,12 @@ function validateRows(rows, mapping, requiredFieldTypes = ['recipient_name'], de
       }
     }
 
-    // Email format
-    if (inv.email) {
-      const emailVal = String(row[inv.email] || '').trim();
-      if (emailVal && !EMAIL_RE.test(emailVal)) {
-        errors.push({ field: 'email', code: 'INVALID_EMAIL', message: `Invalid email format: ${emailVal}` });
-      } else if (!emailVal) {
+    // Email format (honours defaults.email when column is blank or unmapped)
+    const resolvedEmailVal = resolveValue(row, inv.email, defaults, 'email');
+    if (inv.email || resolvedEmailVal) {
+      if (resolvedEmailVal && !EMAIL_RE.test(resolvedEmailVal)) {
+        errors.push({ field: 'email', code: 'INVALID_EMAIL', message: `Invalid email format: ${resolvedEmailVal}` });
+      } else if (!resolvedEmailVal) {
         warns.push({ field: 'email', code: 'EMAIL_MISSING', message: 'Email missing — certificate will not be emailed' });
       }
     }

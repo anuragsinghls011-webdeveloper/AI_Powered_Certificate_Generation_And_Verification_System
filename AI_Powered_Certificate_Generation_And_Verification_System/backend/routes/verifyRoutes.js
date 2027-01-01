@@ -6,6 +6,7 @@ const { streamCertificatePdf } = require('../services/pdfService');
 const { workLimit } = require('../services/workload');
 const storageService = require('../services/storageService');
 const { sharedTemplates } = require('../utils/tenant');
+const { decryptCertificatePii } = require('../utils/crypto');
 
 const CERT_ID_REGEX = /^CERT-\d{4}-[A-Za-z0-9_-]{4,32}$/;
 
@@ -63,7 +64,10 @@ router.get('/:cert_id', verifyLookupLimiter, async (req, res) => {
 
     const [event, org] = await Promise.all([
       cert.event_id
-        ? getEventsCol().findOne({ id: cert.event_id }, { projection: { _id: 0, description: 1 } })
+        ? getEventsCol().findOne(
+            cert.organization_id ? { id: cert.event_id, organization_id: cert.organization_id } : { id: cert.event_id },
+            { projection: { _id: 0, description: 1 } }
+          )
         : null,
       cert.organization_id
         ? getDB().collection('organizations').findOne({ id: cert.organization_id }, { projection: { _id: 0, name: 1 } })
@@ -123,7 +127,7 @@ router.get('/:cert_id/download-pdf', verifyPdfLimiter, workLimit('pdf'), async (
     }) : null;
     if (!template) return res.status(404).json({ error: 'Template not found.' });
 
-    await streamCertificatePdf(cert, template, res);
+    await streamCertificatePdf(decryptCertificatePii(cert), template, res);
   } catch (error) {
     console.error('Download error:', error);
     res.status(500).json({ error: 'Download failed due to server error.' });

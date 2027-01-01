@@ -108,6 +108,19 @@ const mw = require('../middleware/authMiddleware');
     windowMs: 60 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
     message: { error: 'Too many OTP requests from this IP.' }
   });
+  const resetLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 15, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many password reset attempts. Try again later.' }
+  });
+  const verifyEmailLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many verification attempts. Try again later.' }
+  });
+  const inviteLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many invitation requests. Try again later.' }
+  });
+  const asyncHandler = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   // ================= SEND REGISTRATION OTP =================
   router.post('/send-registration-otp', otpLimiter, async (req, res) => {
@@ -491,14 +504,20 @@ const mw = require('../middleware/authMiddleware');
           { token_hash: sha256(raw), revoked_at: null },
           { $set: { revoked_at: nowIso(), revoke_reason: 'logout' } }
         );
+      } else if (req.tokenPayload?.sid && req.user?.id) {
+        await getDB().collection('sessions').updateOne(
+          { id: req.tokenPayload.sid, user_id: req.user.id, revoked_at: null },
+          { $set: { revoked_at: nowIso(), revoke_reason: 'logout' } }
+        );
       }
       if (req.user) {
-        await logAudit(getDB(), { action: 'AUTH_LOGOUT', user_id: req.user.id, ip: req.ip });
+        void logAudit(getDB(), { action: 'AUTH_LOGOUT', user_id: req.user.id, ip: req.ip });
       }
       clearAuthCookies(res);
       res.json({ message: 'Logged out' });
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      console.error('logout error', err.message);
+      res.status(500).json({ error: 'Unable to log out right now.' });
     }
   });
 
@@ -518,12 +537,12 @@ const mw = require('../middleware/authMiddleware');
   });
 
   // ================= ME =================
-  router.get('/me', mw.authenticateUser(), async (req, res) => {
+  router.get('/me', mw.authenticateUser(), asyncHandler(async (req, res) => {
     const memberships = await getDB().collection('organization_memberships').find(
       { user_id: req.user.id, status: 'active' }
     ).toArray();
     const orgIds = memberships.map(m => m.organization_id);
-    const orgs = await getDB().collection('organizations').find({ id: { $in: orgIds } }).toArray();
+    const orgs = await getDB().collection('organizations').find({ id: { $in: orgIds } }, { projection: { _id: 0 } }).toArray();
     const active = memberships.find(m => m.organization_id === req.user.current_org_id) || memberships[0];
     res.json({
       user: sanitizeUser(req.user),
@@ -538,12 +557,14 @@ const mw = require('../middleware/authMiddleware');
         permissions: permissionsForMembership(active)
       } : null
     });
-  });
+  }));
 
   // ================= SWITCH ORG =================
-  router.post('/switch-organization', mw.authenticateUser(), async (req, res) => {
+  router.post('/switch-organization', mw.authenticateUser(), asyncHandler(async (req, res) => {
     const orgId = req.body?.organization_id;
-    if (!orgId) return res.status(400).json({ error: 'organization_id required' });
+    if (typeof orgId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(orgId)) {
+      return res.status(400).json({ error: 'Valid organization_id required' });
+    }
     const membership = await getDB().collection('organization_memberships').findOne({
       user_id: req.user.id, organization_id: orgId, status: 'active'
     });
@@ -552,64 +573,63 @@ const mw = require('../middleware/authMiddleware');
       { id: req.user.id },
       { $set: { current_org_id: orgId, updated_at: nowIso() } }
     );
-    // Reissue access token bound to new org
     const user = { ...req.user, current_org_id: orgId };
     const access = signAccessToken(user, membership, req.tokenPayload.sid);
-    setAuthCookies(res, access, req.cookies?.refresh_token || '');
-    await logAudit(getDB(), { action: 'AUTH_ORG_SWITCH', user_id: req.user.id, organization_id: orgId, ip: req.ip });
+    void logAudit(getDB(), { action: 'AUTH_ORG_SWITCH', user_id: req.user.id, organization_id: orgId, ip: req.ip });
     res.json({ access_token: access, organization_id: orgId, membership });
-  });
+  }));
 
   // ================= SESSIONS list / revoke =================
-  router.get('/sessions', mw.authenticateUser(), async (req, res) => {
+  router.get('/sessions', mw.authenticateUser(), asyncHandler(async (req, res) => {
     const sessions = await getDB().collection('sessions').find(
       { user_id: req.user.id },
-      { projection: { token_hash: 0, jti: 0 } }
+      { projection: { _id: 0, token_hash: 0, jti: 0 } }
     ).sort({ created_at: -1 }).limit(100).toArray();
-    // Mark the current session
-    const currentHash = req.cookies?.refresh_token ? sha256(req.cookies.refresh_token) : null;
-    const currentSession = currentHash
-      ? await getDB().collection('sessions').findOne({ token_hash: currentHash })
-      : null;
-    res.json(sessions.map(s => ({ ...s, current: currentSession && s.id === currentSession.id })));
-  });
+    const currentSid = req.tokenPayload?.sid || null;
+    res.json(sessions.map(s => ({ ...s, current: Boolean(currentSid && s.id === currentSid) })));
+  }));
 
-  router.delete('/sessions/:id', mw.authenticateUser(), async (req, res) => {
+  router.delete('/sessions/:id', mw.authenticateUser(), asyncHandler(async (req, res) => {
     const result = await getDB().collection('sessions').updateOne(
       { id: req.params.id, user_id: req.user.id, revoked_at: null },
       { $set: { revoked_at: nowIso(), revoke_reason: 'manual' } }
     );
     if (result.matchedCount === 0) return res.status(404).json({ error: 'Session not found' });
-    await logAudit(getDB(), { action: 'AUTH_SESSION_REVOKED', user_id: req.user.id, session_id: req.params.id });
+    void logAudit(getDB(), { action: 'AUTH_SESSION_REVOKED', user_id: req.user.id, session_id: req.params.id });
     res.json({ message: 'Session revoked' });
-  });
+  }));
 
   // ================= EMAIL VERIFICATION =================
-  router.post('/verify-email', async (req, res) => {
+  router.post('/verify-email', verifyEmailLimiter, asyncHandler(async (req, res) => {
     const token = String(req.body?.token || '').trim();
     if (!token) return res.status(400).json({ error: 'Token required' });
-    const rec = await getDB().collection('email_verification_tokens').findOne({
-      token_hash: sha256(token), used_at: null
-    });
-    if (!rec) return res.status(400).json({ error: 'Invalid or already-used token' });
-    if (new Date(rec.expires_at) < new Date()) return res.status(400).json({ error: 'Token expired' });
+    const rec = await getDB().collection('email_verification_tokens').findOneAndUpdate(
+      { token_hash: sha256(token), used_at: null, expires_at: { $gt: new Date() } },
+      { $set: { used_at: nowIso() } },
+      { returnDocument: 'before' }
+    );
+    const tokenDoc = rec?.user_id ? rec : rec?.value;
+    if (!tokenDoc) return res.status(400).json({ error: 'Invalid, expired, or already-used token' });
 
     await getDB().collection('users').updateOne(
-      { id: rec.user_id },
+      { id: tokenDoc.user_id },
       { $set: { email_verified: true, updated_at: nowIso() } }
     );
-    await getDB().collection('email_verification_tokens').updateOne({ _id: rec._id }, { $set: { used_at: nowIso() } });
-    await logAudit(getDB(), { action: 'AUTH_EMAIL_VERIFIED', user_id: rec.user_id, ip: req.ip });
+    void logAudit(getDB(), { action: 'AUTH_EMAIL_VERIFIED', user_id: tokenDoc.user_id, ip: req.ip });
     res.json({ message: 'Email verified' });
-  });
+  }));
 
-  router.post('/resend-verification', mw.authenticateUser(), workLimit('auth-email'), async (req, res) => {
+  router.post('/resend-verification', mw.authenticateUser(), workLimit('auth-email'), asyncHandler(async (req, res) => {
     if (req.user.email_verified) return res.status(400).json({ error: 'Email already verified' });
-    const rawToken = crypto.randomInt(100000, 1000000).toString();
     const tokens = getDB().collection('email_verification_tokens');
+    const recent = await tokens.findOne({ user_id: req.user.id, used_at: null }, { sort: { created_at: -1 } });
+    if (recent?.created_at && (Date.now() - new Date(recent.created_at).getTime()) < 60000) {
+      return res.status(429).json({ error: 'Please wait 60 seconds before requesting a new verification email.' });
+    }
+    const rawToken = randomTokenUrl64();
     const { insertedId } = await tokens.insertOne({
       user_id: req.user.id, token_hash: sha256(rawToken),
-      expires_at: inSecondsFromNow(60 * 60 * 24), used_at: null, created_at: nowIso()
+      expires_at: inSecondsFromNow(60 * 60), used_at: null, created_at: nowIso()
     });
     const emailResult = await sendVerificationEmail(req.user, rawToken);
     if (!emailResult.delivered) {
@@ -620,7 +640,7 @@ const mw = require('../middleware/authMiddleware');
       message: 'Verification email sent',
       delivered: Boolean(emailResult.delivered)
     });
-  });
+  }));
 
   // ================= FORGOT / RESET PASSWORD =================
   router.post('/forgot-password', forgotLimiter, workLimit('auth-email'), async (req, res, next) => {
@@ -643,7 +663,7 @@ const mw = require('../middleware/authMiddleware');
     } catch (err) { next(err); }
   });
 
-  router.post('/reset-password', async (req, res, next) => {
+  router.post('/reset-password', resetLimiter, async (req, res, next) => {
     try {
       const token = String(req.body?.token || '').trim();
       const newPassword = String(req.body?.new_password || '');
@@ -677,7 +697,7 @@ const mw = require('../middleware/authMiddleware');
     } catch (err) { next(err); }
   });
 
-  router.post('/change-password', mw.authenticateUser(), async (req, res) => {
+  router.post('/change-password', mw.authenticateUser(), asyncHandler(async (req, res) => {
     const current = String(req.body?.current_password || '');
     const next = String(req.body?.new_password || '');
     const strengthErr = validatePasswordStrength(next);
@@ -689,92 +709,97 @@ const mw = require('../middleware/authMiddleware');
 
     const passwordHash = await hashPassword(next);
     await getDB().collection('users').updateOne({ id: req.user.id }, {
-      $set: { password_hash: passwordHash, updated_at: nowIso() }
+      $set: { password_hash: passwordHash, must_change_password: false, updated_at: nowIso() }
     });
-    // Revoke all sessions except the current one
-    const currentHash = req.cookies?.refresh_token ? sha256(req.cookies.refresh_token) : null;
+    // Revoke all sessions except the caller's current active session ID.
+    const currentSid = req.tokenPayload?.sid || null;
     await getDB().collection('sessions').updateMany(
-      { user_id: req.user.id, revoked_at: null, token_hash: { $ne: currentHash } },
+      currentSid
+        ? { user_id: req.user.id, revoked_at: null, id: { $ne: currentSid } }
+        : { user_id: req.user.id, revoked_at: null },
       { $set: { revoked_at: nowIso(), revoke_reason: 'password_change' } }
     );
-    await logAudit(getDB(), { action: 'AUTH_PASSWORD_CHANGED', user_id: req.user.id, ip: req.ip });
+    void logAudit(getDB(), { action: 'AUTH_PASSWORD_CHANGED', user_id: req.user.id, ip: req.ip });
     res.json({ message: 'Password changed' });
-  });
+  }));
 
   // ================= ORGANIZATIONS =================
-  router.get('/organizations', mw.authenticateUser(), async (req, res) => {
+  router.get('/organizations', mw.authenticateUser(), asyncHandler(async (req, res) => {
     const memberships = await getDB().collection('organization_memberships').find({
       user_id: req.user.id, status: 'active'
     }).toArray();
     const orgIds = memberships.map(m => m.organization_id);
-    const orgs = await getDB().collection('organizations').find({ id: { $in: orgIds } }).toArray();
+    const orgs = await getDB().collection('organizations').find({ id: { $in: orgIds } }, { projection: { _id: 0 } }).toArray();
     res.json(orgs.map(o => {
       const m = memberships.find(x => x.organization_id === o.id);
       return { ...o, role: m?.role, permissions: permissionsForMembership(m) };
     }));
-  });
+  }));
 
   // ================= MEMBERS =================
   router.get('/members',
     mw.authenticateUser(),
     mw.resolveOrganization(),
     mw.requirePermission('members.manage'),
-    async (req, res) => {
+    asyncHandler(async (req, res) => {
       const memberships = await getDB().collection('organization_memberships').find({
         organization_id: req.membership.organization_id
-      }).toArray();
+      }, { projection: { _id: 0 } }).toArray();
       const userIds = memberships.map(m => m.user_id);
       const users = await getDB().collection('users').find(
         { id: { $in: userIds } },
-        { projection: { password_hash: 0 } }
+        { projection: { _id: 0, password_hash: 0 } }
       ).toArray();
       res.json(memberships.map(m => ({
         ...m,
         user: users.find(u => u.id === m.user_id),
         permissions: permissionsForMembership(m)
       })));
-    });
+    }));
 
   router.patch('/members/:userId/role',
     mw.authenticateUser(),
     mw.resolveOrganization(),
     mw.requirePermission('members.manage'),
-    async (req, res) => {
+    asyncHandler(async (req, res) => {
       const role = String(req.body?.role || '');
       if (!ROLE_PERMISSIONS[role]) return res.status(400).json({ error: 'Invalid role' });
-      // Only super_admin can change roles
       if (req.membership.role !== 'super_admin') {
         return res.status(403).json({ error: 'Only super_admin can change roles' });
       }
-      const target = await getDB().collection('organization_memberships').findOne({ user_id: req.params.userId, organization_id: req.membership.organization_id });
-      
-      // Prevent users from changing their own role, UNLESS they are super_admin
-      if (req.params.userId === req.user.id && req.membership.role !== 'super_admin') {
-        return res.status(403).json({ error: 'You cannot change your own role' });
+      // Prevent leaving an organization with zero super_admins
+      if (req.params.userId === req.user.id && role !== 'super_admin') {
+        const superAdminCount = await getDB().collection('organization_memberships').countDocuments({
+          organization_id: req.membership.organization_id, role: 'super_admin', status: 'active'
+        });
+        if (superAdminCount <= 1) {
+          return res.status(400).json({ error: 'Cannot demote the last super_admin of this organization.' });
+        }
       }
       const result = await getDB().collection('organization_memberships').updateOne(
         { user_id: req.params.userId, organization_id: req.membership.organization_id },
         { $set: { role, updated_at: nowIso() } }
       );
       if (result.matchedCount === 0) return res.status(404).json({ error: 'Membership not found' });
-      await logAudit(getDB(), {
+      void logAudit(getDB(), {
         action: 'MEMBER_ROLE_CHANGED', user_id: req.user.id,
         target_user_id: req.params.userId, organization_id: req.membership.organization_id, new_role: role
       });
       res.json({ message: 'Role updated' });
-    });
+    }));
 
   router.post('/invite',
+    inviteLimiter,
     mw.authenticateUser(),
     mw.resolveOrganization(),
     mw.requirePermission('members.manage'),
-    async (req, res) => {
+    asyncHandler(async (req, res) => {
       const email = String(req.body?.email || '').trim().toLowerCase();
       const role = String(req.body?.role || 'viewer');
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ error: 'Valid email is required' });
       }
-      
+
       try {
         const domain = email.split('@')[1];
         const mxRecords = await dns.resolveMx(domain);
@@ -791,27 +816,44 @@ const mw = require('../middleware/authMiddleware');
       }
 
       let user = await getDB().collection('users').findOne({ email });
+      if (user && user.status === 'suspended') {
+        return res.status(400).json({ error: 'This user account is suspended and cannot be invited.' });
+      }
       let tempPassword = null;
       let isNewUser = false;
 
       if (!user) {
         isNewUser = true;
-        tempPassword = crypto.randomBytes(6).toString('hex'); // 12 chars
+        tempPassword = crypto.randomBytes(12).toString('base64url');
         const passwordHash = await hashPassword(tempPassword);
         const userId = uuidv4();
-        
+
         user = {
           id: userId,
-          name: email.split('@')[0], // placeholder name
+          name: email.split('@')[0],
           email,
           password_hash: passwordHash,
           email_verified: false,
+          must_change_password: true,
           status: 'active',
           current_org_id: req.membership.organization_id,
           created_at: nowIso(),
           updated_at: nowIso()
         };
-        await getDB().collection('users').insertOne(user);
+        try {
+          await getDB().collection('users').insertOne(user);
+        } catch (insertErr) {
+          if (insertErr.code === 11000) {
+            isNewUser = false;
+            tempPassword = null;
+            user = await getDB().collection('users').findOne({ email });
+            if (!user || user.status === 'suspended') {
+              return res.status(409).json({ error: 'Unable to invite this email address right now.' });
+            }
+          } else {
+            throw insertErr;
+          }
+        }
       }
 
       const existingMembership = await getDB().collection('organization_memberships').findOne({
@@ -830,9 +872,16 @@ const mw = require('../middleware/authMiddleware');
         created_at: nowIso(),
         updated_at: nowIso()
       };
-      await getDB().collection('organization_memberships').insertOne(newMembership);
+      try {
+        await getDB().collection('organization_memberships').insertOne(newMembership);
+      } catch (mErr) {
+        if (mErr.code === 11000) {
+          return res.status(400).json({ error: 'User is already a member of this organization' });
+        }
+        throw mErr;
+      }
 
-      await logAudit(getDB(), {
+      void logAudit(getDB(), {
         action: 'MEMBER_INVITED', user_id: req.user.id,
         target_user_id: user.id, organization_id: req.membership.organization_id, new_role: role
       });
@@ -852,20 +901,17 @@ const mw = require('../middleware/authMiddleware');
         delivered,
         is_new_user: isNewUser
       });
-    }
+    })
   );
 
   router.delete('/members/:userId',
     mw.authenticateUser(),
     mw.resolveOrganization(),
     mw.requirePermission('members.manage'),
-    async (req, res) => {
-      // Only super_admin can delete members
+    asyncHandler(async (req, res) => {
       if (req.membership.role !== 'super_admin') {
         return res.status(403).json({ error: 'Only super_admin can remove members' });
       }
-
-      // Cannot delete self
       if (req.params.userId === req.user.id) {
         return res.status(400).json({ error: 'You cannot remove yourself' });
       }
@@ -877,34 +923,32 @@ const mw = require('../middleware/authMiddleware');
 
       await getDB().collection('organization_memberships').deleteOne({ user_id: req.params.userId, organization_id: req.membership.organization_id });
 
-      // If the user's current_org_id was this org, clear it so they are prompted to switch on next login
       await getDB().collection('users').updateOne(
         { id: req.params.userId, current_org_id: req.membership.organization_id },
         { $set: { current_org_id: null } }
       );
 
-      await logAudit(getDB(), {
+      void logAudit(getDB(), {
         action: 'MEMBER_REMOVED', user_id: req.user.id,
         target_user_id: req.params.userId, organization_id: req.membership.organization_id
       });
 
       res.json({ message: 'Member removed successfully' });
-    }
+    })
   );
 
   // ================= AUDIT LOGS =================
+  // Strictly scoped to the active organization to prevent cross-tenant event leakage.
   router.get('/audit-logs',
     mw.authenticateUser(),
     mw.resolveOrganization(),
     mw.requirePermission('audit.read'),
-    async (req, res) => {
-      const logs = await getDB().collection('audit_logs').find({
-        $or: [
-          { organization_id: req.membership.organization_id },
-          { user_id: req.user.id }
-        ]
-      }).sort({ timestamp: -1 }).limit(200).toArray();
-      res.json(logs.map(({ _id, ...rest }) => rest));
-    });
+    asyncHandler(async (req, res) => {
+      const logs = await getDB().collection('audit_logs').find(
+        { organization_id: req.membership.organization_id },
+        { projection: { _id: 0 } }
+      ).sort({ timestamp: -1 }).limit(200).toArray();
+      res.json(logs);
+    }));
 
   module.exports = router;

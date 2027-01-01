@@ -1,25 +1,30 @@
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
-const { connectDB } = require('./config/db');
-const { startCertificateWorker } = require('./queues/certificateWorker');
-const { startEmailWorker } = require('./queues/emailWorker');
-const { startReportWorker, recoverStaleReports } = require('./queues/reportWorker');
+const { connectDB, closeDB } = require('./config/db');
+const { initializeAuthIndexes } = require('./services/authIndexes');
+const { initializeJobIndexes } = require('./services/jobSubmission');
+const { startCertificateWorker, stopCertificateWorker } = require('./queues/certificateWorker');
+const { startEmailWorker, stopEmailWorker } = require('./queues/emailWorker');
+const { startReportWorker, stopReportWorker, recoverStaleReports } = require('./queues/reportWorker');
+const { closeQueues } = require('./queues');
 const { startEventReportScheduler } = require('./services/eventReportScheduler');
 const { startBulkScheduler } = require('./modules/bulkGeneration/jobQueue');
-const { redisHealthCheck } = require('./config/redis');
+const { redisHealthCheck, closeRedis } = require('./config/redis');
 
 async function startWorker() {
   try {
     const db = await connectDB();
+    await initializeAuthIndexes(db);
+    await initializeJobIndexes(db);
     console.log('[Worker] Connected to MongoDB successfully');
 
-    // --- Crash Recovery: Clean up stale state from previous run ---
-    await db.collection('work_slots').updateMany({}, { $set: { until: new Date(0) } });
-    const stuckReset = await db.collection('bulk_jobs').updateMany(
-      { status: 'processing' },
-      { $set: { status: 'queued', attempts: 0, lease_owner: null, lease_until: new Date(0), next_attempt_at: new Date() } }
+    // Only recover jobs with EXPIRED leases — never wipe active slots or healthy sibling workers.
+    const now = new Date();
+    const expiredReset = await db.collection('bulk_jobs').updateMany(
+      { status: 'processing', lease_until: { $lt: now } },
+      { $set: { status: 'queued', lease_owner: null, lease_until: new Date(0), next_attempt_at: now } }
     );
-    if (stuckReset.modifiedCount > 0) {
-      console.log(`[Worker] Reset ${stuckReset.modifiedCount} stuck processing job(s) to queued`);
+    if (expiredReset.modifiedCount > 0) {
+      console.log(`[Worker] Recovered ${expiredReset.modifiedCount} expired-lease bulk job(s)`);
     }
 
     const redisAvailable = await redisHealthCheck();
@@ -43,14 +48,34 @@ async function startWorker() {
 
     console.log('[Worker] Dedicated Background Worker Process is running');
 
-    // Handle graceful shutdown
-    const shutdown = () => {
-      console.log('Worker shutting down...');
+    let shuttingDown = false;
+    const shutdown = async (signal) => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.log(`[Worker] Received ${signal}. Shutting down gracefully...`);
+      try {
+        await Promise.allSettled([
+          stopCertificateWorker(),
+          stopEmailWorker(),
+          stopReportWorker()
+        ]);
+        await closeQueues().catch(() => {});
+        await closeRedis().catch(() => {});
+        await closeDB().catch(() => {});
+      } catch (err) {
+        console.error('[Worker] Error during shutdown:', err.message);
+      }
       process.exit(0);
     };
-    process.on('SIGINT', shutdown);
-    process.on('SIGTERM', shutdown);
-
+    process.on('SIGINT', () => shutdown('SIGINT'));
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('unhandledRejection', (reason) => {
+      console.error('[Worker] Unhandled rejection:', reason);
+    });
+    process.on('uncaughtException', (err) => {
+      console.error('[Worker] Uncaught exception:', err);
+      shutdown('uncaughtException');
+    });
   } catch (error) {
     console.error('[Worker] Fatal Error during startup:', error);
     process.exit(1);

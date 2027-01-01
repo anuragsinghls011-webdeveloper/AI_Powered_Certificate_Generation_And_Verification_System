@@ -359,6 +359,11 @@ export default function DesignStudio({ notify, onTemplatesChanged }) {
   }, [template, notify]);
 
   const importTemplate = useCallback((file) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      notify?.('Template export exceeds the 5 MB limit', 'error');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {

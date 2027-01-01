@@ -70,7 +70,7 @@ export default function FieldView({
       width: field.width ? num(field.width) : undefined
     });
     
-    if (field.shadowColor && num(field.shadowOffsetX) !== 0) {
+    if (field.shadowColor && (num(field.shadowOffsetX) !== 0 || num(field.shadowOffsetY) !== 0 || num(field.shadowBlur) > 0)) {
       style.textShadow = `${num(field.shadowOffsetX, 2)}px ${num(field.shadowOffsetY, 2)}px ${num(field.shadowBlur, 2)}px ${field.shadowColor}`;
     }
     if (num(field.strokeWidth) > 0 && field.strokeColor) {

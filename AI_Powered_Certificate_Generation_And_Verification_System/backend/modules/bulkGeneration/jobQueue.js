@@ -87,8 +87,13 @@ async function processRecord(db, job, record, owner) {
   const directory = path.join(config.certDir, job.id);
   const fileName = `${record._id}.pdf`;
 
+  // Generate QR ONCE before rendering so certificateRenderer reuses it instead of generating twice.
+  const qr = await QRCode.toDataURL(values.verification_url);
+  const qrBase64 = qr.replace(/^data:image\/png;base64,/, '');
+  values.qr_code_b64 = qrBase64;
+
   // Stable immutable row key: an ambiguous display filename cannot alias another row.
-  const pdfCheck = await storageService.checkPdfExists(directory, fileName);
+  const pdfCheck = await storageService.checkPdfExists(directory, fileName, job.organization_id);
   let filePath = pdfCheck.path;
   let pdf = null;
 
@@ -96,10 +101,9 @@ async function processRecord(db, job, record, owner) {
     pdf = await storageService.getPdfBuffer(filePath);
   } else {
     pdf = await renderCertificatePdfBuffer(job.template_snapshot, values, { direct: true });
-    filePath = await storageService.uploadPdf(directory, fileName, pdf);
+    filePath = await storageService.uploadPdf(directory, fileName, pdf, job.organization_id);
   }
 
-  const qr = await QRCode.toDataURL(values.verification_url);
   const certificate = {
     issuance_key: record._id, organization_id: job.organization_id, created_by: job.created_by,
     cert_id: certId, event_id: job.event_id, event_title: values.event_title, event_category: values.event_category,
@@ -108,7 +112,7 @@ async function processRecord(db, job, record, owner) {
     recipient_email_hash: values.email ? blindIndex(values.email) : null,
     role: values.rank, grade: values.score || 'Completed Successfully', issue_date: values.issue_date,
     issuer_name: values.issuer_name, issuer_title: values.issuer_title,
-    verification_url: values.verification_url, qr_code_b64: qr.replace(/^data:image\/png;base64,/, ''),
+    verification_url: values.verification_url, qr_code_b64: qrBase64,
     status: 'Active', pdf_hash: hash(pdf), pdf_path: filePath, bulk_job_id: job.id,
     sent_email: false, email_status: job.settings.email_enabled !== false && values.email ? 'queued' : 'skipped', created_at: job.created_at
   };

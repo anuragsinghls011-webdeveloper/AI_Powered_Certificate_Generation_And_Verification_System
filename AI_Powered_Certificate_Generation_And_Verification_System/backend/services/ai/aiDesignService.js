@@ -79,6 +79,8 @@ async function design({ body, req, provider = generateDesign, signal }) {
   }
   const { system, user } = buildPrompt(input);
   const started = Date.now();
+  const deadline = AbortSignal.timeout(50000);
+  const combinedSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
     let proposal;
     let lastReason = '';
@@ -87,7 +89,7 @@ async function design({ body, req, provider = generateDesign, signal }) {
         `Validation issue: ${lastReason}. ` +
         'Follow the allowed schema, use only supported field types, positive field sizes and valid values, ' +
         'and ensure all operations reference existing fields (except add_field). Return ONLY corrected JSON.' : '';
-      const output = await provider({ system: system + correction, user, signal });
+      const output = await provider({ system: system + correction, user, signal: combinedSignal });
       try {
         proposal = validateResponse(normalizeModelOutput(output, input.template), input.template);
         break;

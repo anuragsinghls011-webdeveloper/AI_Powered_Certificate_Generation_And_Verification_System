@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { Resend } = require('resend');
 const nodemailer = require('nodemailer');
 const limits = require('../config/security');
@@ -470,12 +471,13 @@ async function verifyEmailTransport() {
 // HIGH-LEVEL EMAIL FUNCTIONS
 // ============================================================================
 async function sendVerificationEmail(user, code) {
+  const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex').slice(0, 16);
   return sendEmail({
     to: user.email,
     subject: 'Verify your CampusCert email',
-    html: `<div style="font-family:Arial,sans-serif"><h2>Welcome, ${escapeHtml(user.name)}</h2><p>Your verification code is:</p><h1 style="letter-spacing: 4px; color: #4f46e5;">${code}</h1><p>Enter this code to activate your account.</p></div>`,
+    html: `<div style="font-family:Arial,sans-serif"><h2>Welcome, ${escapeHtml(user.name)}</h2><p>Your verification code is:</p><h1 style="letter-spacing: 4px; color: #4f46e5;">${escapeHtml(code)}</h1><p>Enter this code to activate your account.</p></div>`,
     text: `Your verification code is: ${code}`,
-    idempotencyKey: `email-verification/${user.id}/${code}`
+    idempotencyKey: `email-verification/${user.id}/${codeHash}`
   });
 }
 
@@ -520,7 +522,7 @@ async function sendInviteEmail(email, inviterName, organizationName, role, tempP
     subject: `Invitation to join ${organizationName}`,
     html,
     text,
-    idempotencyKey: `invite/${email}/${Date.now()}`
+    idempotencyKey: `invite/${crypto.createHash('sha256').update(`${organizationName}:${email}:${role}`).digest('hex').slice(0, 24)}`
   });
 }
 

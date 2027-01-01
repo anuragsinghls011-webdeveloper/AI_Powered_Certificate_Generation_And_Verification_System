@@ -16,6 +16,7 @@ async function initializeAuthIndexes(db) {
   await db.collection('login_attempts').createIndex({ last_attempt: 1 }, { expireAfterSeconds: 15 * 60 * 4 });
   await db.collection('organizations').createIndex({ slug: 1 }, { unique: true, sparse: true });
   await db.collection('organization_memberships').createIndex({ user_id: 1, organization_id: 1 }, { unique: true });
+  await db.collection('organization_memberships').createIndex({ organization_id: 1, status: 1, role: 1 });
 }
 
 module.exports = { initializeAuthIndexes };

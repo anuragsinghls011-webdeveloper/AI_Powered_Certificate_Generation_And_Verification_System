@@ -59,7 +59,11 @@ function build(rawDb) {
     } else res.type('text/csv').attachment('bulk-participants-template.csv').send(XLSX.utils.sheet_to_csv(sheet));
   });
   route('post', '/upload', 'bulk.create', async (req, res, db) => {
-    await new Promise((resolve, reject) => upload.single('file')(req, res, error => error ? reject(Object.assign(error, { statusCode: 413 })) : resolve()));
+    await new Promise((resolve, reject) => upload.single('file')(req, res, error => {
+      if (!error) return resolve();
+      const statusCode = error.code === 'LIMIT_FILE_SIZE' ? 413 : (error.statusCode || 400);
+      return reject(Object.assign(error, { statusCode }));
+    }));
     if (!req.file) throw Object.assign(new Error('No file uploaded'), { statusCode: 400 });
     const parsed = await runIsolated('parse', { buffer: req.file.buffer, name: req.file.originalname });
     const uploadId = randomUUID();
@@ -162,11 +166,17 @@ function build(rawDb) {
   });
   route('post', '/jobs/:id/retry', 'bulk.create', async (req, res, db) => {
     const job = await db.collection('bulk_jobs').findOne({ id: req.params.id }); if (!job) throw missing();
+    const prevStatus = job.status;
     const result = await db.collection('bulk_jobs').updateOne({ id: job.id, status: { $in: ['failed', 'completed_with_errors'] }, submission_key: { $type: 'string' } }, { $set: { status: 'queued', attempts: 0, next_attempt_at: new Date(), cancel_requested: false, completed_at: null, started_at: null, lease_owner: null, lease_until: new Date(0), error: null } });
     if (!result.modifiedCount) throw Object.assign(new Error('Job is not retryable'), { statusCode: 409 });
-    // Reset failed records back to pending so they get re-processed
-    await db.collection('bulk_records').updateMany({ job_id: job.id, status: 'failed' }, { $set: { status: 'pending', error: null, processed_at: null } });
-    await db.collection('audit_logs').insertOne({ action: 'BULK_GENERATION_RETRIED', job_id: job.id, timestamp: new Date().toISOString() });
+    // Reset failed records back to pending so they get re-processed; roll back status if reset fails.
+    try {
+      await db.collection('bulk_records').updateMany({ job_id: job.id, status: 'failed' }, { $set: { status: 'pending', error: null, processed_at: null } });
+    } catch (resetErr) {
+      await db.collection('bulk_jobs').updateOne({ id: job.id }, { $set: { status: prevStatus } }).catch(() => {});
+      throw resetErr;
+    }
+    await db.collection('audit_logs').insertOne({ action: 'BULK_GENERATION_RETRIED', job_id: job.id, timestamp: new Date() });
 
     // Re-enqueue into BullMQ
     try {
@@ -213,53 +223,56 @@ function build(rawDb) {
 
     await streamLease(res);
     res.type('application/zip').attachment(`${req.params.id}.zip`);
-    const archive = archiver('zip', { zlib: { level: 6 } });
+    // PDFs are already compressed; level 0 (store) cuts CPU usage dramatically during ZIP streaming.
+    const archive = archiver('zip', { zlib: { level: 0 } });
     res.once('close', () => archive.abort());
     archive.on('error', () => res.destroy());
     archive.pipe(res);
 
+    const inv = invertMapping(job.mapping || {});
+    const pickFromRecord = (record, field) => String(record.row?.[inv[field]] ?? job.defaults?.[field] ?? '').trim();
+
     for (const record of rows) {
-      let pdfBuffer = null;
+      let appended = false;
       if (record.pdf_path) {
         try {
-          pdfBuffer = await storageService.getPdfBuffer(record.pdf_path);
-        } catch (_) {}
+          const { stream } = await storageService.downloadPdfStream(record.pdf_path);
+          archive.append(stream, { name: `${record.certificate_id || record._id}.pdf` });
+          appended = true;
+        } catch (streamErr) {
+          console.warn(`[BulkZip] Stream missing for ${record.certificate_id}:`, streamErr.message);
+        }
       }
-      if (!pdfBuffer && template) {
+      if (!appended && template) {
         try {
-          const inv = invertMapping(job.mapping || {});
-          const pick = field => String(record.row?.[inv[field]] ?? job.defaults?.[field] ?? '').trim();
-          pdfBuffer = await renderCertificatePdfBuffer(template, {
-            recipient_name: pick('recipient_name') || 'Recipient',
-            email: pick('email'),
+          const pdfBuffer = await renderCertificatePdfBuffer(template, {
+            recipient_name: pickFromRecord(record, 'recipient_name') || 'Recipient',
+            email: pickFromRecord(record, 'email'),
             event_title: job.event_snapshot?.title || 'Certificate Event',
             event_category: job.event_snapshot?.category || 'Workshop',
-            issue_date: pick('issue_date') || job.created_at?.slice(0, 10),
-            rank: pick('rank') || 'Participant',
-            score: pick('score') || 'Completed Successfully',
+            issue_date: pickFromRecord(record, 'issue_date') || job.created_at?.slice(0, 10),
+            rank: pickFromRecord(record, 'rank') || 'Participant',
+            score: pickFromRecord(record, 'score') || 'Completed Successfully',
             certificate_id: record.certificate_id || 'CERT-PREVIEW',
             verification_url: `${process.env.APP_URL}/verify/${record.certificate_id}`,
             issuer_name: template.issuer_name,
             issuer_title: template.issuer_title
           });
-        } catch (_) {}
-      }
-
-      if (pdfBuffer) {
-        archive.append(pdfBuffer, { name: `${record.certificate_id || record._id}.pdf` });
-      } else if (record.pdf_path && fs.existsSync(record.pdf_path)) {
-        archive.file(record.pdf_path, { name: `${record.certificate_id || record._id}.pdf` });
+          archive.append(pdfBuffer, { name: `${record.certificate_id || record._id}.pdf` });
+        } catch (renderErr) {
+          console.error(`[BulkZip] Fallback render failed for ${record.certificate_id}:`, renderErr.message);
+        }
       }
     }
 
     const lines = ['certificate_id,recipient_name,email,status,email_status,pdf_hash'];
     for (const r of rows) lines.push([
-      r.certificate_id, Object.values(r.row || {})[0] || '', '', r.status,
+      r.certificate_id, pickFromRecord(r, 'recipient_name'), pickFromRecord(r, 'email'), r.status,
       r.email_status || '', r.pdf_hash || ''
     ].map(csvCell).join(','));
     archive.append(lines.join('\n'), { name: 'summary.csv' });
     await archive.finalize();
-    await db.collection('audit_logs').insertOne({ action: 'BULK_CERTIFICATES_DOWNLOADED', job_id: req.params.id, count: rows.length, timestamp: new Date().toISOString() });
+    await db.collection('audit_logs').insertOne({ action: 'BULK_CERTIFICATES_DOWNLOADED', job_id: req.params.id, count: rows.length, timestamp: new Date() });
   }, 'export');
   route('post', '/jobs/:id/resend-emails', 'certificates.create', async (req, res, db) => {
     const job = await db.collection('bulk_jobs').findOne({ id: req.params.id }); if (!job) throw missing();
@@ -280,7 +293,7 @@ function build(rawDb) {
             recordId: record._id,
             jobId: job.id,
             pdfPath: record.pdf_path
-          });
+          }, { forceResend: true });
           await db.collection('bulk_records').updateOne({ _id: record._id }, { $set: { email_status: 'queued' } });
           queued++;
         } catch (queueErr) {
@@ -311,9 +324,25 @@ function build(rawDb) {
     res.json({ message, sent, queued, failed, remaining });
   }, 'email');
   route('get', '/analytics', 'analytics.read', async (req, res, db) => {
-    const jobs = await db.collection('bulk_jobs').find({}).toArray();
-    const generated = jobs.reduce((sum, j) => sum + (j.successful_records || 0), 0), failed = jobs.reduce((sum, j) => sum + (j.failed_records || 0), 0);
-    res.json({ total_jobs: jobs.length, total_generated: generated, total_failed: failed, success_rate: generated + failed ? Math.round(generated * 1000 / (generated + failed)) / 10 : 100 });
+    const [summary] = await db.collection('bulk_jobs').aggregate([
+      {
+        $group: {
+          _id: null,
+          total_jobs: { $sum: 1 },
+          total_generated: { $sum: { $ifNull: ['$successful_records', 0] } },
+          total_failed: { $sum: { $ifNull: ['$failed_records', 0] } }
+        }
+      }
+    ]).toArray();
+    const totalJobs = summary?.total_jobs || 0;
+    const generated = summary?.total_generated || 0;
+    const failed = summary?.total_failed || 0;
+    res.json({
+      total_jobs: totalJobs,
+      total_generated: generated,
+      total_failed: failed,
+      success_rate: generated + failed ? Math.round(generated * 1000 / (generated + failed)) / 10 : 100
+    });
   });
   return router;
 }

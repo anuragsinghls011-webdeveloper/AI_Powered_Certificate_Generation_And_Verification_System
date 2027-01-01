@@ -1,6 +1,6 @@
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 const { app, mountBulkRoutes } = require('./app');
-const { connectDB } = require('./config/db');
+const { connectDB, closeDB } = require('./config/db');
 const { seedInitialData } = require('./services/seedService');
 const { initializeJobIndexes } = require('./services/jobSubmission');
 const { initializeAuthIndexes } = require('./services/authIndexes');
@@ -61,7 +61,7 @@ async function start() {
       }
     }
 
-    app.listen(PORT, '0.0.0.0', () => {
+    const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`Node.js Express backend server running on port ${PORT}`);
       if (redisAvailable) {
         console.log('[Server] Queue system: BullMQ (Redis-backed, durable)');
@@ -70,11 +70,15 @@ async function start() {
       }
       require('./utils/emailService').verifyEmailTransport().catch(() => {});
     });
+    activeHttpServer = server;
   } catch (err) {
     console.error('Failed to start server:', err);
     process.exit(1);
   }
 }
+
+let activeHttpServer = null;
+let shuttingDown = false;
 
 /** Re-enqueue MongoDB jobs not yet handed to BullMQ. BullMQ owns active jobs. */
 async function recoverStaleBulkJobs(db) {
@@ -110,20 +114,22 @@ async function recoverStaleBulkJobs(db) {
 
 // --- Graceful Shutdown ---
 async function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`\n[Server] Received ${signal}. Shutting down gracefully...`);
 
   try {
-    // Stop accepting new jobs
-    await stopCertificateWorker();
-    await stopEmailWorker();
-    await stopReportWorker();
-
-    // Close queue connections
-    await closeQueues();
-
-    // Close Redis
-    await closeRedis();
-
+    if (activeHttpServer) {
+      await new Promise(resolve => activeHttpServer.close(() => resolve()));
+    }
+    await Promise.allSettled([
+      stopCertificateWorker(),
+      stopEmailWorker(),
+      stopReportWorker()
+    ]);
+    await closeQueues().catch(() => {});
+    await closeRedis().catch(() => {});
+    await closeDB().catch(() => {});
     console.log('[Server] All workers and connections closed');
   } catch (err) {
     console.error('[Server] Error during shutdown:', err.message);
@@ -134,5 +140,12 @@ async function gracefulShutdown(signal) {
 
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('unhandledRejection', (reason) => {
+  console.error('[Server] Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Server] Uncaught exception:', err);
+  gracefulShutdown('uncaughtException');
+});
 
 start();

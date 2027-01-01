@@ -31,7 +31,8 @@ async function getAnalytics(req, res) {
       category_breakdown: categoryStats
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Analytics]', err.message || err);
+    res.status(500).json({ error: 'Unable to load analytics' });
   }
 }
 

@@ -67,20 +67,9 @@ function getQueues() {
   return { certificateQueue, emailQueue, reportQueue };
 }
 
-/**
- * Add a bulk certificate generation job to the queue.
- *
- * @param {object} jobData - Must include jobId, organizationId, etc.
- * @param {object} [opts]  - Optional BullMQ job options overrides
- * @returns {Promise<import('bullmq').Job>}
- */
-async function addCertificateJob(jobData, opts = {}) {
-  const { certificateQueue } = getQueues();
-
-  // Remove any previous BullMQ job for this MongoDB jobId so retries/recovery
-  // are never silently dropped by BullMQ's duplicate-ID guard.
+async function removeTerminalJob(queue, jobId) {
   try {
-    const oldJob = await certificateQueue.getJob(jobData.jobId);
+    const oldJob = await queue.getJob(jobId);
     if (oldJob) {
       const state = await oldJob.getState();
       if (['completed', 'failed'].includes(state)) {
@@ -88,7 +77,14 @@ async function addCertificateJob(jobData, opts = {}) {
       }
     }
   } catch (_) { /* ignore — job may not exist */ }
+}
 
+/**
+ * Add a bulk certificate generation job to the queue.
+ */
+async function addCertificateJob(jobData, opts = {}) {
+  const { certificateQueue } = getQueues();
+  await removeTerminalJob(certificateQueue, jobData.jobId);
   return certificateQueue.add('generate', jobData, {
     jobId: jobData.jobId,
     priority: jobData.priority || 0,
@@ -97,31 +93,32 @@ async function addCertificateJob(jobData, opts = {}) {
 }
 
 /**
- * Add an individual email delivery job.
- *
- * @param {object} emailData - { certId, organizationId, recordId, jobId }
- * @param {object} [opts]
- * @returns {Promise<import('bullmq').Job>}
+ * Add an individual email delivery job with deterministic deduplication per certificate.
+ * Pass `forceResend: true` only for explicit user-triggered resends after a terminal job.
  */
 async function addEmailJob(emailData, opts = {}) {
   const { emailQueue } = getQueues();
+  const { forceResend = false, ...bullOpts } = opts;
+  const jobId = `email-${emailData.certId}`;
+  if (forceResend) {
+    await removeTerminalJob(emailQueue, jobId);
+  }
   return emailQueue.add('deliver', emailData, {
-    jobId: `email-${emailData.certId}-${Date.now()}`,
-    ...opts
+    jobId,
+    ...bullOpts
   });
 }
 
 /**
  * Add an event report generation + delivery job.
- *
- * @param {object} reportData - { eventId, organizationId }
- * @param {object} [opts]
- * @returns {Promise<import('bullmq').Job>}
+ * Removes any prior terminal job so retryEventReport/recoverStaleReports always re-enqueue.
  */
 async function addReportJob(reportData, opts = {}) {
   const { reportQueue } = getQueues();
+  const jobId = `report-${reportData.eventId}`;
+  await removeTerminalJob(reportQueue, jobId);
   return reportQueue.add('process-report', reportData, {
-    jobId: `report-${reportData.eventId}`,
+    jobId,
     ...opts
   });
 }

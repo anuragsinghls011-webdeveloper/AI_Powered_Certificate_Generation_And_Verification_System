@@ -11,7 +11,17 @@ const apiClient = axios.create({
   headers: { 'Content-Type': 'application/json' }
 });
 
+function isBackendRequest(config) {
+  const url = String(config?.url || '');
+  if (!url) return false;
+  if (url.startsWith('/api')) return true;
+  if (config?.baseURL && String(config.baseURL).startsWith(BACKEND_URL)) return true;
+  return url.startsWith(BACKEND_URL);
+}
+
 const tokenInterceptor = (config) => {
+  // Never leak Bearer JWT tokens to arbitrary third-party origins.
+  if (!isBackendRequest(config)) return config;
   const token = localStorage.getItem('access_token');
   if (token) {
     config.headers = config.headers || {};

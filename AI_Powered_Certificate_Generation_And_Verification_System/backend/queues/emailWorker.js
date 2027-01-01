@@ -56,8 +56,27 @@ async function processEmailJob(job) {
     return { status: 'skipped', reason: 'no_email' };
   }
 
-  // Already sent — idempotent
+  // Already sent — fast path
   if (cert.email_status === 'sent' && cert.sent_email) {
+    return { status: 'already_sent', certId };
+  }
+
+  // Atomically claim the send slot so concurrent workers/retries cannot double-send.
+  const staleSendingBefore = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const claimed = await db.collection('certificates').findOneAndUpdate(
+    {
+      cert_id: certId,
+      organization_id: organizationId,
+      $or: [
+        { email_status: { $nin: ['sent', 'sending'] } },
+        { email_status: 'sending', email_started_at: { $lt: staleSendingBefore } },
+        { email_status: 'sending', email_started_at: { $exists: false } }
+      ]
+    },
+    { $set: { email_status: 'sending', email_started_at: now() } },
+    { returnDocument: 'before' }
+  );
+  if (!claimed) {
     return { status: 'already_sent', certId };
   }
 
@@ -176,8 +195,26 @@ function startEmailWorker(opts = {}) {
     }
   });
 
-  worker.on('failed', (job, error) => {
+  worker.on('failed', async (job, error) => {
     console.error(`[EmailWorker] Email failed for cert ${job?.data?.certId}:`, error.message);
+    if (!job?.data?.certId || !job?.data?.organizationId) return;
+    try {
+      const db = getDB();
+      const isFinalAttempt = job.attemptsMade >= (job.opts?.attempts || 5);
+      const nextStatus = isFinalAttempt ? 'failed' : 'queued';
+      await db.collection('certificates').updateOne(
+        { cert_id: job.data.certId, organization_id: job.data.organizationId, sent_email: { $ne: true } },
+        { $set: { email_status: nextStatus, email_error: String(error.message || 'Email delivery failed').slice(0, 300) } }
+      );
+      if (job.data.recordId) {
+        await db.collection('bulk_records').updateOne(
+          { _id: job.data.recordId, organization_id: job.data.organizationId, email_status: { $ne: 'sent' } },
+          { $set: { email_status: nextStatus, email_error: String(error.message || 'Email delivery failed').slice(0, 300) } }
+        );
+      }
+    } catch (dbErr) {
+      console.error('[EmailWorker] Failed to record email error status:', dbErr.message);
+    }
   });
 
   worker.on('error', (error) => {

@@ -10,6 +10,7 @@ import VerifyPage from './pages/VerifyPage';
 import LandingPage from './pages/LandingPage';
 import { downloadEventReport, reportError } from './services/eventReports';
 import { useAuth } from './auth/AuthContext';
+import ErrorBoundary from './components/common/ErrorBoundary';
 
 const PricingPage = React.lazy(() => import('./pages/PricingPage'));
 
@@ -214,9 +215,13 @@ function Workspace({ activeTab, setActiveTab }) {
   useEffect(() => {
     if (!generationJob?.id || !['queued', 'processing'].includes(generationJob.status)) return undefined;
     let disposed = false;
+    let inFlight = false;
+    const controller = new AbortController();
     const timer = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const { data } = await axios.get(`${API}/bulk/jobs/${generationJob.id}`);
+        const { data } = await axios.get(`${API}/bulk/jobs/${generationJob.id}`, { signal: controller.signal });
         if (disposed) return;
         setGenerationJob(data);
         if (!['queued', 'processing'].includes(data.status)) {
@@ -225,10 +230,17 @@ function Workspace({ activeTab, setActiveTab }) {
           refreshPage();
         }
       } catch (error) {
-        if (!disposed) { clearInterval(timer); setGenerationJob(job => ({ ...job, status: 'unavailable' })); showNotification('Unable to read job progress. Open Smart Bulk Studio to check the job.', 'error'); }
+        if (error.name === 'CanceledError' || error.code === 'ERR_CANCELED') return;
+        if (!disposed) {
+          clearInterval(timer);
+          setGenerationJob(job => ({ ...job, status: 'unavailable' }));
+          showNotification('Unable to read job progress. Open Smart Bulk Studio to check the job.', 'error');
+        }
+      } finally {
+        inFlight = false;
       }
     }, 1500);
-    return () => { disposed = true; clearInterval(timer); };
+    return () => { disposed = true; controller.abort(); clearInterval(timer); };
   }, [generationJob?.id, generationJob?.status]);
 
   useEffect(() => {
@@ -238,17 +250,25 @@ function Workspace({ activeTab, setActiveTab }) {
     window.history.replaceState(null, '', url);
   }, [reportsOpen]);
 
+  const hasPendingReportDelivery = activeTab === 'events' && events.some(event => ['queued', 'processing'].includes(event.report_delivery?.status));
   useEffect(() => {
-    const pendingDelivery = activeTab === 'events' && events.some(event => ['queued', 'processing'].includes(event.report_delivery?.status));
-    if (!pendingDelivery) return undefined;
+    if (!hasPendingReportDelivery) return undefined;
+    let inFlight = false;
+    const controller = new AbortController();
     const timer = window.setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const { data } = await axios.get(`${API}/events`);
-        setEvents(data);
-      } catch (err) {}
+        const { data } = await axios.get(`${API}/events`, { signal: controller.signal });
+        if (!controller.signal.aborted) setEvents(data);
+      } catch (_err) {
+        // Transient network hiccup; next tick retries.
+      } finally {
+        inFlight = false;
+      }
     }, 4000);
-    return () => window.clearInterval(timer);
-  }, [activeTab, events]);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [hasPendingReportDelivery]);
 
   // Event handlers
   const handleCreateEvent = async (e) => {
@@ -351,14 +371,34 @@ function Workspace({ activeTab, setActiveTab }) {
       return h.trim().toLowerCase();
     };
 
-    const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+    const parseCsvLine = (line) => {
+      const cols = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+          cols.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      cols.push(cur.trim());
+      return cols;
+    };
+
+    const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase());
     const mapping = {};
     headers.forEach(h => {
       mapping[h] = normalizeHeader(h);
     });
 
     const participants = lines.slice(1).map(line => {
-      const parts = line.split(',').map(p => p.trim());
+      const parts = parseCsvLine(line);
       const pObj = {};
       headers.forEach((h, i) => {
         pObj[h] = parts[i] || '';
@@ -635,6 +675,7 @@ function Workspace({ activeTab, setActiveTab }) {
             </button>
           )}
         </div>}
+        <ErrorBoundary compact key={activeTab}>
         <React.Suspense fallback={<div className="flex justify-center items-center py-24 text-slate-400 font-medium animate-pulse">Loading component...</div>}>
           {activeTab === 'reports' && <EventReportsPage />}
         {activeTab === 'dashboard' && (
@@ -708,6 +749,7 @@ function Workspace({ activeTab, setActiveTab }) {
           <TeamPage apiBase={API} />
         )}
         </React.Suspense>
+        </ErrorBoundary>
       </main>
 
       {previewCert && <React.Suspense fallback={<div role="status">Loading preview...</div>}><PreviewModal

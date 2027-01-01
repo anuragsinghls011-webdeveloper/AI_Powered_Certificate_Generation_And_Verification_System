@@ -2,6 +2,7 @@ const { ObjectId } = require('mongodb');
 const { getEventsCol, getCertificatesCol } = require('../config/db');
 const { runReportWorker } = require('../services/eventReportWorker');
 const { summarize, reportFilename, MAX_REPORT_ROWS } = require('../services/eventReportService');
+const { decryptCertificatePii } = require('../utils/crypto');
 
 const wrap = handler => (req, res, next) => Promise.resolve(handler(req, res)).catch(next);
 const fail = (status, message) => Object.assign(new Error(message), { status, publicMessage: message });
@@ -65,7 +66,8 @@ const downloadReport = wrap(async (req, res) => {
   const cancel = () => controller.abort();
   res.once('close', cancel);
   try {
-    const bytes = await runReportWorker({ event: cleanEvent(event), certificates, format }, controller.signal);
+    const safeCertificates = certificates.map(decryptCertificatePii);
+    const bytes = await runReportWorker({ event: cleanEvent(event), certificates: safeCertificates, format }, controller.signal);
     if (res.destroyed) return;
     res.set({
       'Content-Type': format === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv; charset=utf-8',

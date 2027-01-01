@@ -88,6 +88,8 @@ async function designFromSketch({ body, file, req, provider = generateDesignFrom
   });
 
   const started = Date.now();
+  const deadline = AbortSignal.timeout(90000);
+  const combinedSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
     let proposal;
     let lastReason = '';
@@ -102,7 +104,7 @@ async function designFromSketch({ body, file, req, provider = generateDesignFrom
         user: userPayload,
         sketchBase64: input.sketchBase64,
         sketchMime: input.sketchMime,
-        signal
+        signal: combinedSignal
       });
 
       try {

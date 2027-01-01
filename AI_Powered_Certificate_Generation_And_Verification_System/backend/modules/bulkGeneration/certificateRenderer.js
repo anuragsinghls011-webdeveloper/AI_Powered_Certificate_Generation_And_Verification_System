@@ -521,29 +521,43 @@ async function renderCertificatePdfBuffer(template, values, { direct = false } =
   //   { recipient_name, email, event_title, issue_date, certificate_id, verification_url,
   //     organization_name, issuer_name, issuer_title, rank, score, ... }
   const doc = new PDFDocument({ layout: 'landscape', size: 'LETTER', margin: 0 });
-  const path = require('path');
-  const fs = require('fs');
-  const fontsDir = path.join(__dirname, '..', '..', 'storage', 'fonts');
-  if (fs.existsSync(fontsDir)) {
+  // Cache font Buffers in memory so TTF files (e.g. 18 MB Merriweather) are read from disk once per process, not per PDF.
+  if (!renderCertificatePdfBuffer._fontCache) {
+    const cache = new Map();
+    const fs = require('fs');
+    const path = require('path');
+    const fontsDir = path.join(__dirname, '..', '..', 'storage', 'fonts');
+    const fontFiles = {
+      'Montserrat': 'Montserrat.ttf', 'Montserrat-Italic': 'Montserrat-Italic.ttf',
+      'PlayfairDisplay': 'PlayfairDisplay.ttf', 'PlayfairDisplay-Italic': 'PlayfairDisplay-Italic.ttf',
+      'GreatVibes': 'GreatVibes.ttf', 'Oswald': 'Oswald.ttf',
+      'Lato': 'Lato.ttf', 'Lato-Bold': 'Lato-Bold.ttf', 'Lato-Italic': 'Lato-Italic.ttf', 'Lato-BoldItalic': 'Lato-BoldItalic.ttf',
+      'Merriweather': 'Merriweather.ttf', 'Merriweather-Bold': 'Merriweather-Bold.ttf', 'Merriweather-Italic': 'Merriweather-Italic.ttf', 'Merriweather-BoldItalic': 'Merriweather-BoldItalic.ttf',
+      'Cinzel': 'Cinzel.ttf', 'Lora': 'Lora.ttf', 'Lora-Italic': 'Lora-Italic.ttf', 'AlexBrush': 'AlexBrush.ttf'
+    };
+    if (fs.existsSync(fontsDir)) {
+      for (const [fontName, file] of Object.entries(fontFiles)) {
+        const fullPath = path.join(fontsDir, file);
+        try {
+          if (fs.existsSync(fullPath)) cache.set(fontName, fs.readFileSync(fullPath));
+        } catch (e) {
+          console.error(`Warning: Failed to cache font ${fontName}`, e.message);
+        }
+      }
+    }
+    renderCertificatePdfBuffer._fontCache = cache;
+  }
+
+  const fontCache = renderCertificatePdfBuffer._fontCache;
+  if (fontCache.size > 0) {
     try {
-      const fontFiles = {
-        'Montserrat': 'Montserrat.ttf', 'Montserrat-Italic': 'Montserrat-Italic.ttf',
-        'PlayfairDisplay': 'PlayfairDisplay.ttf', 'PlayfairDisplay-Italic': 'PlayfairDisplay-Italic.ttf',
-        'GreatVibes': 'GreatVibes.ttf', 'Oswald': 'Oswald.ttf',
-        'Lato': 'Lato.ttf', 'Lato-Bold': 'Lato-Bold.ttf', 'Lato-Italic': 'Lato-Italic.ttf', 'Lato-BoldItalic': 'Lato-BoldItalic.ttf',
-        'Merriweather': 'Merriweather.ttf', 'Merriweather-Bold': 'Merriweather-Bold.ttf', 'Merriweather-Italic': 'Merriweather-Italic.ttf', 'Merriweather-BoldItalic': 'Merriweather-BoldItalic.ttf',
-        'Cinzel': 'Cinzel.ttf', 'Lora': 'Lora.ttf', 'Lora-Italic': 'Lora-Italic.ttf', 'AlexBrush': 'AlexBrush.ttf'
-      };
-      
       const neededFonts = new Set();
       for (const field of resolveFields(template)) {
         neededFonts.add(resolvePdfFont(field.fontFamily, field.fontWeight, field.fontStyle));
       }
-      
       for (const fontName of neededFonts) {
-        if (fontFiles[fontName]) {
-          doc.registerFont(fontName, path.join(fontsDir, fontFiles[fontName]));
-        }
+        const buf = fontCache.get(fontName);
+        if (buf) doc.registerFont(fontName, buf);
       }
     } catch (e) {
       console.error('Warning: Failed to register custom fonts', e);

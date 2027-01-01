@@ -46,8 +46,10 @@ const sketchLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 10, standardH
   message: { error: 'Too many sketch requests. Please try again shortly.' } });
 
 router.post('/design', requirePermission('templates.create'), limiter, async (req, res) => {
+  const controller = new AbortController();
+  res.once('close', () => controller.abort());
   try {
-    const proposal = await design({ body: req.body, req });
+    const proposal = await design({ body: req.body, req, signal: controller.signal });
     res.json({ success: true, message: proposal.summary, design: proposal });
   } catch (err) {
     if (err instanceof DesignValidationError) {
@@ -63,8 +65,10 @@ router.post('/design', requirePermission('templates.create'), limiter, async (re
 
 router.post('/design-from-sketch', requirePermission('templates.create'), sketchLimiter,
   handleSketchUpload, async (req, res) => {
+  const controller = new AbortController();
+  res.once('close', () => controller.abort());
   try {
-    const proposal = await designFromSketch({ body: req.body, file: req.file, req });
+    const proposal = await designFromSketch({ body: req.body, file: req.file, req, signal: controller.signal });
     res.json({ success: true, message: proposal.summary, design: proposal });
   } catch (err) {
     if (err instanceof DesignValidationError) {

@@ -70,7 +70,7 @@ export default function AuthPages({ initialMode = 'login', onBack }) {
             ))}
           </div>
         </div>
-        <p className="relative text-xs text-slate-300">© 2025 CampusCert Pro · Powered by Node.js · MongoDB · JWT</p>
+        <p className="relative text-xs text-slate-300">© {new Date().getFullYear()} CampusCert Pro · Powered by Node.js · MongoDB · JWT</p>
       </div>
 
       {/* Right panel */}
@@ -89,7 +89,7 @@ export default function AuthPages({ initialMode = 'login', onBack }) {
           {mode === 'register' && <RegisterForm setMode={setMode} />}
           {mode === 'forgot' && <ForgotForm setMode={setMode} setDevLinks={setDevLinks} />}
           {mode === 'reset' && <ResetForm />}
-          {devLinks && (
+          {devLinks && /^(\/|https?:\/\/)/i.test(String(devLinks)) && (
             <div data-testid="auth-dev-links" className="mt-5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
               <p className="font-bold mb-1 flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5" /> Dev-mode link (email provider not configured)</p>
               <a href={devLinks} className="font-mono underline break-all">{devLinks}</a>

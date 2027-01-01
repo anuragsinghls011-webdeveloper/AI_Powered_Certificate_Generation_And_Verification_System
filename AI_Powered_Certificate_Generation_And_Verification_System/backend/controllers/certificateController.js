@@ -12,7 +12,14 @@ const { redisHealthCheck } = require('../config/redis');
 const { logAudit } = require('../utils/audit');
 const storageService = require('../services/storageService');
 const limits = require('../config/security');
-const handle = fn => async (req, res) => { try { await fn(req, res); } catch (error) { res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Certificate operation failed' }); } };
+const handle = fn => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (error) {
+    if (!error.statusCode) console.error('[CertCtrl]', error.message || error);
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Certificate operation failed' });
+  }
+};
 const invalid = message => Object.assign(new Error(message), { statusCode: 400 });
 function participant(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) throw invalid('Invalid participant');
@@ -69,10 +76,10 @@ const getAllCertificates = handle(async (req, res) => {
     return res.json({ items: rawItems.map(decryptCertificatePii), total });
   }
   let cursor = collection.find(query, { projection: req.query.view === 'list' ? listFields : { _id: 0 } }).sort({ created_at: -1 });
-  if (req.query.limit) {
-    const limitNum = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 50), 1000);
-    cursor = cursor.limit(limitNum);
-  }
+  const limitNum = req.query.limit
+    ? Math.min(Math.max(1, parseInt(req.query.limit, 10) || 50), 1000)
+    : 1000;
+  cursor = cursor.limit(limitNum);
   const rows = await cursor.toArray();
   res.json(rows.map(decryptCertificatePii));
 });
@@ -130,7 +137,10 @@ const createCertificate = handle(async (req, res) => {
   catch (error) { if (error.code !== 11000) throw error; }
   const cert = await getCertificatesCol().findOne({ ...scope(req), issuance_key: issuanceKey }, { projection: { _id: 0 } });
   if (cert.request_hash !== bodyHash) throw Object.assign(new Error('Idempotency key already used with different content'), { statusCode: 409 });
-  res.json({ message: 'Certificate issued successfully', certificate: decryptCertificatePii(cert) });
+  const sanitized = decryptCertificatePii(cert);
+  delete sanitized.issuance_key;
+  delete sanitized.request_hash;
+  res.json({ message: 'Certificate issued successfully', certificate: sanitized });
 });
 const getCertificateById = handle(async (req, res) => res.json(await selectedCertificate(req)));
 const revokeCertificate = handle(async (req, res) => {
@@ -165,13 +175,14 @@ const revokeBulkCertificates = handle(async (req, res) => {
   );
   if (result.modifiedCount) await logAudit(getDB(), {
     action: 'CERTIFICATES_BULK_REVOKED', organization_id: req.organization.id,
-    user_id: req.user.id, cert_ids, count: result.modifiedCount
+    user_id: req.user.id, count: result.modifiedCount, sample_cert_ids: cert_ids.slice(0, 50)
   });
   res.json({ message: `${result.modifiedCount} certificates revoked successfully`, revoked_count: result.modifiedCount });
 });
 const sendEmail = handle(async (req, res) => {
   const cert = await selectedCertificate(req);
   if (cert.status === 'Revoked') return res.status(409).json({ error: 'Revoked certificates cannot be emailed' });
+  if (!cert.recipient_email) return res.status(400).json({ error: 'This certificate has no recipient email address' });
 
   // Queue via BullMQ if available (non-blocking)
   if (await redisHealthCheck()) {
@@ -180,7 +191,7 @@ const sendEmail = handle(async (req, res) => {
       organizationId: cert.organization_id,
       recordId: null,
       jobId: null
-    });
+    }, { forceResend: true });
     await getCertificatesCol().updateOne(
       { ...scope(req), cert_id: cert.cert_id },
       { $set: { email_status: 'queued' } }

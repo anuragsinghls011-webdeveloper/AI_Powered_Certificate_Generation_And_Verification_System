@@ -32,10 +32,9 @@ async function processEventReportDelivery(db, event) {
     title: String(event.title || event.name || 'Untitled event'),
     date: event.date instanceof Date ? event.date.toISOString() : String(event.date || '')
   };
-  const [xlsx, csv] = await Promise.all([
-    runReportWorker({ event: cleanEvent, certificates, format: 'xlsx' }),
-    runReportWorker({ event: cleanEvent, certificates, format: 'csv' })
-  ]);
+  // Generate formats sequentially so a single email delivery does not starve both global report worker slots.
+  const xlsx = await runReportWorker({ event: cleanEvent, certificates, format: 'xlsx' });
+  const csv = await runReportWorker({ event: cleanEvent, certificates, format: 'csv' });
   const admins = await organizationAdmins(db, event.organization_id);
   if (!admins.length) throw new Error('No active organization admin email addresses were found');
   const summary = summarize(certificates);
@@ -55,7 +54,7 @@ async function processEventReportDelivery(db, event) {
         { filename: reportFilename(cleanEvent.title, 'xlsx'), content: Buffer.from(xlsx) },
         { filename: reportFilename(cleanEvent.title, 'csv'), content: Buffer.from(csv) }
       ],
-      idempotencyKey: `event-report/${cleanEvent.id}/${admin.id}/delivery-v1`
+      idempotencyKey: `event-report/${cleanEvent.id}/${admin.id}/attempt-${(event.report_delivery?.attempts || 0) + 1}`
     });
     recipients.push({
       user_id: admin.id,

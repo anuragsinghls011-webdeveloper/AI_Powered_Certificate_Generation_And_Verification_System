@@ -7,26 +7,40 @@ const { redisHealthCheck } = require('../config/redis');
 // GET /api/events
 async function getAllEvents(req, res) {
   try {
-    const events = await getEventsCol().find(scope(req), { projection: { _id: 0 } }).toArray();
+    const events = await getEventsCol()
+      .find(scope(req), { projection: { _id: 0 } })
+      .sort({ date: -1 })
+      .limit(500)
+      .toArray();
     res.json(events);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[EventCtrl] list:', err.message || err);
+    res.status(500).json({ error: 'Unable to load events' });
   }
 }
 
 // POST /api/events
 async function createEvent(req, res) {
   try {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const organizer = typeof req.body?.organizer === 'string' ? req.body.organizer.trim() : '';
+    const category = typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 80) : 'Workshop';
+    const date = typeof req.body?.date === 'string' ? req.body.date.trim().slice(0, 40) : new Date().toISOString().split('T')[0];
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 2000) : '';
+    const location = typeof req.body?.location === 'string' ? req.body.location.trim().slice(0, 200) : 'Main Campus';
+    if (!title || title.length > 200 || !organizer || organizer.length > 200) {
+      return res.status(400).json({ error: 'Valid event title and organizer are required (max 200 characters).' });
+    }
     const event = {
       id: uuidv4(),
       organization_id: req.organization.id,
       created_by: req.user.id,
-      title: req.body.title,
-      category: req.body.category || 'Workshop',
-      date: req.body.date || new Date().toISOString().split('T')[0],
-      description: req.body.description || '',
-      organizer: req.body.organizer,
-      location: req.body.location || 'Main Campus',
+      title,
+      category: category || 'Workshop',
+      date: date || new Date().toISOString().split('T')[0],
+      description,
+      organizer,
+      location: location || 'Main Campus',
       status: 'active',
       report_delivery: { status: 'not_started', attempts: 0 },
       created_at: nowISO()
@@ -35,7 +49,8 @@ async function createEvent(req, res) {
     const { _id, ...cleanEvent } = event;
     res.json({ message: 'Event created successfully', event: cleanEvent });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[EventCtrl] create:', err.message || err);
+    res.status(500).json({ error: 'Unable to create event' });
   }
 }
 

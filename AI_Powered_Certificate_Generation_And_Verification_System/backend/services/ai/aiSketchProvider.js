@@ -13,6 +13,15 @@ async function generateDesignFromSketch({ system, user, sketchBase64, sketchMime
   return generateLocalSketch({ system, user, sketchBase64, sketchMime, signal });
 }
 
+function safeChildEnv() {
+  const allow = ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'PYTHONIOENCODING', 'NODE_ENV', 'AI_PROVIDER', 'AI_MODEL', 'AI_VISION_MODEL'];
+  const env = { PYTHONIOENCODING: 'utf-8' };
+  for (const key of allow) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  return env;
+}
+
 function generateLocalSketch({ system, user, sketchBase64, sketchMime, signal }) {
   const provider = process.env.AI_PROVIDER || 'gemini';
   const model = process.env.AI_VISION_MODEL || process.env.AI_MODEL || 'gemini-2.5-flash';
@@ -21,7 +30,7 @@ function generateLocalSketch({ system, user, sketchBase64, sketchMime, signal })
   return new Promise((resolve, reject) => {
     const child = spawn(pythonBin, [path.join(__dirname, 'sketchBridge.py')], {
       cwd: path.join(__dirname, '..', '..'),
-      env: process.env,
+      env: safeChildEnv(),
       stdio: ['pipe', 'pipe', 'pipe']
     });
 
@@ -41,7 +50,9 @@ function generateLocalSketch({ system, user, sketchBase64, sketchMime, signal })
 
     child.stderr.on('data', chunk => {
       stderrBytes += chunk.length;
-      stderrMsg += chunk.toString();
+      if (stderrMsg.length < 4096) {
+        stderrMsg += chunk.toString().slice(0, 4096 - stderrMsg.length);
+      }
     });
 
     child.on('error', (err) => {

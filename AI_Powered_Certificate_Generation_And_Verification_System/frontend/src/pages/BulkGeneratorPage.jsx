@@ -14,7 +14,7 @@ export default function BulkGeneratorPage({
     ?.filter(f => DATA_FIELD_TYPES.includes(f.type) && f.visible !== false)
     ?.map(f => {
       if (f.type === 'recipient_email') return 'email';
-      if (f.type === 'custom_text' || f.type === 'text_block') return (f.label || f.type).toLowerCase().replace(/\\s+/g, '_');
+      if (f.type === 'custom_text' || f.type === 'text_block') return (f.label || f.type).toLowerCase().replace(/\s+/g, '_');
       return f.type;
     }) 
     || ['recipient_name', 'email', 'rank', 'score'];

@@ -1,16 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const { getAllEvents, createEvent, deleteEvent, completeEvent, retryEventReport } = require('../controllers/eventController');
-const { resolveOrganization, requirePermission } = require('../middleware/authMiddleware');
+const { requirePermission } = require('../middleware/authMiddleware');
 
+// privateBoundary in app.js already executes authenticateUser() + resolveOrganization().
 router.get('/', requirePermission('events.read'), getAllEvents);
-// Bind new events to a verified membership, never to a client-supplied owner.
-router.post('/', (req, res, next) => {
-  Promise.resolve(resolveOrganization()(req, res, next)).catch(() =>
-    res.status(500).json({ error: 'Unable to verify event access. Please try again.' }));
-}, requirePermission('events.create'), createEvent);
+router.post('/', requirePermission('events.create'), createEvent);
 const adminEventAction = [
-  (req, res, next) => Promise.resolve(resolveOrganization()(req, res, next)).catch(next),
   requirePermission('events.create'),
   (req, res, next) => ['admin', 'super_admin'].includes(req.membership?.role)
     ? next() : res.status(403).json({ error: 'Only organization admins can complete events.' })

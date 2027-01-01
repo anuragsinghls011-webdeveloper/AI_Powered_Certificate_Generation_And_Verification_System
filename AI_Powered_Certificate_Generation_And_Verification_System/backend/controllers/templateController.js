@@ -86,7 +86,8 @@ async function getAllTemplates(req, res) {
     const templates = await getTemplatesCol().find(templateScope(req), { projection }).toArray();
     res.json(templates.map(t => ({ ...t, read_only: !t.organization_id })));
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    if (!err.statusCode) console.error('[TemplateCtrl]', err.message || err);
+    res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Unable to load templates' });
   }
 }
 
@@ -97,7 +98,8 @@ async function getTemplateById(req, res) {
     if (!template) return res.status(404).json({ error: 'Template not found' });
     res.json({ ...template, read_only: !template.organization_id });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    if (!err.statusCode) console.error('[TemplateCtrl]', err.message || err);
+    res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Unable to load template' });
   }
 }
 
@@ -115,7 +117,8 @@ async function createTemplate(req, res) {
     const { _id, ...cleanTpl } = template;
     res.json({ message: 'Template created successfully', template: cleanTpl });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    if (!err.statusCode) console.error('[TemplateCtrl]', err.message || err);
+    res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Unable to create template' });
   }
 }
 
@@ -138,7 +141,8 @@ async function updateTemplate(req, res) {
 
     res.json({ message: 'Template updated successfully', template: updated });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    if (!err.statusCode) console.error('[TemplateCtrl]', err.message || err);
+    res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Unable to update template' });
   }
 }
 
@@ -149,7 +153,8 @@ async function deleteTemplate(req, res) {
     if (result.deletedCount === 0) return res.status(404).json({ error: 'Template not found' });
     res.json({ message: 'Template deleted successfully' });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    if (!err.statusCode) console.error('[TemplateCtrl]', err.message || err);
+    res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Unable to delete template' });
   }
 }
 
@@ -167,19 +172,33 @@ async function previewTemplatePdf(req, res) {
     res.setHeader('Content-Length', buffer.length);
     res.end(buffer);
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    if (!err.statusCode) console.error('[TemplateCtrl]', err.message || err);
+    res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Unable to preview template' });
   }
 }
 
 function validateTemplateBudget(body) {
-  if (body.fields && (!Array.isArray(body.fields) || body.fields.length > config.templateFields)) {
-    throw Object.assign(new Error('Template field limit exceeded'), { statusCode: 413 });
+  if (body.fields !== undefined) {
+    if (!Array.isArray(body.fields) || body.fields.length > config.templateFields) {
+      throw Object.assign(new Error('Template field limit exceeded'), { statusCode: 413 });
+    }
+    if (body.fields.some(f => !f || typeof f !== 'object' || Array.isArray(f))) {
+      throw Object.assign(new Error('Invalid template field entry'), { statusCode: 400 });
+    }
   }
-  for (const image of [body.background_image, ...(body.fields || []).map(f => f.image)]) {
-    if (typeof image === 'string' && Buffer.byteLength(image) > Math.ceil(config.imageBytes * 4 / 3) + 100) {
+  const images = [body.background_image, ...((Array.isArray(body.fields) ? body.fields : []).map(f => f.image))];
+  for (const image of images) {
+    if (!image) continue;
+    if (typeof image !== 'string') {
+      throw Object.assign(new Error('Invalid template image format'), { statusCode: 400 });
+    }
+    if (!image.startsWith('data:image/') && !/^https:\/\//i.test(image)) {
+      throw Object.assign(new Error('Only data:image URLs or HTTPS image links are allowed'), { statusCode: 400 });
+    }
+    if (Buffer.byteLength(image) > Math.ceil(config.imageBytes * 4 / 3) + 100) {
       throw Object.assign(new Error('Template image limit exceeded'), { statusCode: 413 });
     }
-    if (typeof image === 'string' && image.startsWith('data:image')) {
+    if (image.startsWith('data:image')) {
       try {
         const buffer = Buffer.from(image.split(',')[1] || '', 'base64');
         const { width, height } = require('image-size').imageSize(buffer);

@@ -79,7 +79,24 @@ export default function Canvas({
   }, []);
 
   useEffect(() => {
+    const rafRef = { id: 0, lastEvent: null };
     const onMove = (e) => {
+      if (!gesture.current) return;
+      if (gesture.current.kind === 'marquee') {
+        const rect = pageRef.current?.getBoundingClientRect();
+        if (rect) {
+          gesture.current.last = { x: (e.clientX - rect.left) / zoom, y: (e.clientY - rect.top) / zoom };
+        }
+      }
+      rafRef.lastEvent = e;
+      if (!rafRef.id) {
+        rafRef.id = window.requestAnimationFrame(() => {
+          rafRef.id = 0;
+          if (gesture.current && rafRef.lastEvent) applyMove(rafRef.lastEvent);
+        });
+      }
+    };
+    const applyMove = (e) => {
       const g = gesture.current;
       if (!g) return;
 
@@ -166,6 +183,11 @@ export default function Canvas({
     };
 
     const onUp = () => {
+      if (rafRef.id) {
+        window.cancelAnimationFrame(rafRef.id);
+        rafRef.id = 0;
+        if (gesture.current && rafRef.lastEvent) applyMove(rafRef.lastEvent);
+      }
       const g = gesture.current;
       if (g?.kind === 'marquee') {
         const rect = marqueeRect({ x: g.startX, y: g.startY }, g.last || { x: g.startX, y: g.startY });
@@ -178,21 +200,12 @@ export default function Canvas({
       endGesture();
     };
 
-    const trackLast = (e) => {
-      const g = gesture.current;
-      if (g?.kind !== 'marquee') return;
-      const rect = pageRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      g.last = { x: (e.clientX - rect.left) / zoom, y: (e.clientY - rect.top) / zoom };
-    };
-
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointermove', trackLast);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
+      if (rafRef.id) window.cancelAnimationFrame(rafRef.id);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointermove', trackLast);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };

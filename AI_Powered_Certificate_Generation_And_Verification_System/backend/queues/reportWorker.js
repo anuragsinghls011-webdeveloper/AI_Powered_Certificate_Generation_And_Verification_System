@@ -98,11 +98,10 @@ async function processReportJob(bullmqJob) {
     date: event.date instanceof Date ? event.date.toISOString() : String(event.date || '')
   };
 
-  // Generate both report formats in parallel (uses worker_threads internally)
-  const [xlsx, csv] = await Promise.all([
-    runReportWorker({ event: cleanEvent, certificates: certificates.map(decryptCertificatePii), format: 'xlsx' }),
-    runReportWorker({ event: cleanEvent, certificates: certificates.map(decryptCertificatePii), format: 'csv' })
-  ]);
+  // Decrypt PII once and generate formats sequentially so one email job never starves both global report worker slots.
+  const decryptedCertificates = certificates.map(decryptCertificatePii);
+  const xlsx = await runReportWorker({ event: cleanEvent, certificates: decryptedCertificates, format: 'xlsx' });
+  const csv = await runReportWorker({ event: cleanEvent, certificates: decryptedCertificates, format: 'csv' });
 
   await bullmqJob.updateProgress(70);
 
@@ -129,7 +128,7 @@ async function processReportJob(bullmqJob) {
         { filename: reportFilename(cleanEvent.title, 'xlsx'), content: Buffer.from(xlsx) },
         { filename: reportFilename(cleanEvent.title, 'csv'), content: Buffer.from(csv) }
       ],
-      idempotencyKey: `event-report/${cleanEvent.id}/${admin.id}/delivery-v1`
+      idempotencyKey: `event-report/${cleanEvent.id}/${admin.id}/attempt-${(event.report_delivery?.attempts || 0) + 1}`
     });
 
     recipients.push({

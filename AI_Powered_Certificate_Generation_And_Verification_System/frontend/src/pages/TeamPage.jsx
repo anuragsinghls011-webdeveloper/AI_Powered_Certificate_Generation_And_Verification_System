@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Users, UserPlus, Shield, ShieldCheck, Mail, AlertTriangle, KeyRound, Copy, CheckCircle2, ChevronDown, MoreVertical, Trash2 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import useNotification from '../hooks/useNotification';
+import Notification from '../components/layout/Notification';
 
 export default function TeamPage({ apiBase }) {
   const { user, membership, hasPermission } = useAuth();
@@ -58,6 +59,7 @@ export default function TeamPage({ apiBase }) {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
+      <Notification notification={notification} />
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h2 className="text-2xl font-bold font-serif text-slate-900 flex items-center gap-2">

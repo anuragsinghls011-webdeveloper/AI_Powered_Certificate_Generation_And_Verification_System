@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 import {
-  ShieldCheck, CheckCircle2, AlertTriangle, Download, Linkedin, Twitter, Loader2, QrCode
+  ShieldCheck, CheckCircle2, AlertTriangle, Download, Linkedin, Twitter, Loader2
 } from 'lucide-react';
 
 export default function VerifyPage({ apiBase }) {
@@ -10,23 +10,43 @@ export default function VerifyPage({ apiBase }) {
   const [verifyError, setVerifyError] = useState('');
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(false);
+  const abortRef = useRef(null);
   const revoked = verifiedCert?.status === 'Revoked';
 
   const performVerification = useCallback(async (certId) => {
     const trimmed = String(certId || '').trim();
     if (!trimmed) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setVerifyError('');
     setVerifiedCert(null);
     setLoading(true);
     try {
-      const res = await axios.get(`${apiBase}/verify/${encodeURIComponent(trimmed)}`);
-      setVerifiedCert(res.data);
+      const res = await axios.get(`${apiBase}/verify/${encodeURIComponent(trimmed)}`, { signal: controller.signal });
+      if (!controller.signal.aborted) setVerifiedCert(res.data);
     } catch (err) {
-      setVerifyError(err.response?.data?.error || 'Certificate not found or ID is invalid. Please check and try again.');
+      if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') return;
+      if (!controller.signal.aborted) {
+        setVerifyError(err.response?.data?.error || 'Certificate not found or ID is invalid. Please check and try again.');
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [apiBase]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (verifiedCert) {
+      document.title = `Verified: ${verifiedCert.recipient_name} — ${verifiedCert.event_title} | CampusCert Pro`;
+    } else {
+      document.title = 'CampusCert Pro — Secure Certificate Generation & Verification';
+    }
+    return () => {
+      document.title = 'CampusCert Pro — Secure Certificate Generation & Verification';
+    };
+  }, [verifiedCert]);
 
   // Auto-detect certificate ID from URL on mount
   useEffect(() => {
@@ -47,21 +67,19 @@ export default function VerifyPage({ apiBase }) {
     }
   }, [performVerification]);
 
-  const handleLinkedInPost = async (e) => {
+  const handleLinkedInPost = (e) => {
     e.preventDefault();
     if (!verifiedCert) return;
-    
-    const text = `🎉 I'm excited to share that I have successfully completed ${verifiedCert.event_title} from ${verifiedCert.organization_name}.\n\nThis credential recognizes my achievement as a ${verifiedCert.role} with a grade of ${verifiedCert.grade}.\n\n🔗 Verify my credential: ${verifiedCert.verification_url}\n\n#${(verifiedCert.event_category || '').replace(/[^a-zA-Z0-9]/g, '') || 'Achievement'} #Certification #Learning #${(verifiedCert.organization_name || '').replace(/[^a-zA-Z0-9]/g, '') || 'Success'}`;
 
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
-      
-      const shareUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(verifiedCert.verification_url)}`;
-      window.open(shareUrl, '_blank');
-    } catch (err) {
-      console.error('Failed to copy text: ', err);
+    const text = `I'm excited to share that I have successfully completed ${verifiedCert.event_title} from ${verifiedCert.organization_name}.\n\nThis credential recognizes my achievement as a ${verifiedCert.role} with a grade of ${verifiedCert.grade}.\n\nVerify my credential: ${verifiedCert.verification_url}\n\n#${(verifiedCert.event_category || '').replace(/[^a-zA-Z0-9]/g, '') || 'Achievement'} #Certification #Learning #${(verifiedCert.organization_name || '').replace(/[^a-zA-Z0-9]/g, '') || 'Success'}`;
+    const shareUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(verifiedCert.verification_url)}`;
+    window.open(shareUrl, '_blank', 'noopener,noreferrer');
+
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 3000);
+      }).catch(() => {});
     }
   };
 
@@ -73,14 +91,15 @@ export default function VerifyPage({ apiBase }) {
   const getLinkedInUrl = () => {
     if (!verifiedCert) return '#';
     const baseUrl = 'https://www.linkedin.com/profile/add?startTask=CERTIFICATION_NAME';
-    const name = encodeURIComponent(verifiedCert.event_title);
-    const org = encodeURIComponent(verifiedCert.organization_name);
-    const certId = encodeURIComponent(verifiedCert.cert_id);
-    const certUrl = encodeURIComponent(verifiedCert.verification_url);
+    const name = encodeURIComponent(verifiedCert.event_title || '');
+    const org = encodeURIComponent(verifiedCert.organization_name || '');
+    const certId = encodeURIComponent(verifiedCert.cert_id || '');
+    const certUrl = encodeURIComponent(verifiedCert.verification_url || '');
     const issueDate = new Date(verifiedCert.issue_date);
-    const year = issueDate.getFullYear() || '';
-    const month = issueDate.getMonth() + 1 || '';
-    return `${baseUrl}&name=${name}&organizationName=${org}&issueYear=${year}&issueMonth=${month}&certId=${certId}&certUrl=${certUrl}`;
+    const validDate = !Number.isNaN(issueDate.getTime());
+    const year = validDate ? issueDate.getFullYear() : '';
+    const month = validDate ? issueDate.getMonth() + 1 : '';
+    return `${baseUrl}&name=${name}&organizationName=${org}${year ? `&issueYear=${year}&issueMonth=${month}` : ''}&certId=${certId}&certUrl=${certUrl}`;
   };
 
   const getTwitterUrl = () => {
@@ -138,9 +157,11 @@ export default function VerifyPage({ apiBase }) {
           </div>
           
           <div className="flex flex-col md:flex-row gap-5 sm:gap-6 items-center text-center md:text-left border-b border-slate-100 pb-6">
-            <div className="bg-slate-100 p-3 rounded-2xl border border-slate-200 shrink-0">
-              <img src={`data:image/png;base64,${verifiedCert.qr_code_b64}`} alt="QR Code" className="w-28 h-28 sm:w-32 sm:h-32 object-contain" />
-            </div>
+            {verifiedCert.qr_code_b64 && (
+              <div className="bg-slate-100 p-3 rounded-2xl border border-slate-200 shrink-0">
+                <img src={`data:image/png;base64,${verifiedCert.qr_code_b64}`} alt="QR Code" className="w-28 h-28 sm:w-32 sm:h-32 object-contain" />
+              </div>
+            )}
             <div className="min-w-0 max-w-full">
               <span className="inline-block text-xs font-mono bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-md break-all">{verifiedCert.cert_id}</span>
               <h4 className="text-xl sm:text-2xl font-bold font-serif text-slate-900 mt-2 break-words">{verifiedCert.recipient_name}</h4>

@@ -27,6 +27,7 @@ async function generateBackground({ prompt, style, signal }) {
   }
   if (!response.ok) {
     await response.body?.cancel();
+    // Image model quota/availability falls back to text-model drawn border (separate Gemini quota bucket).
     if ([404, 429, 503].includes(response.status)) return generateDrawnFrame(brief, requestSignal);
     throw providerError(response.status);
   }

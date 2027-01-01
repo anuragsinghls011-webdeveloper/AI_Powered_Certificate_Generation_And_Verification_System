@@ -36,6 +36,7 @@ function tenantDatabase(raw, req) {
       insertOne: (doc, options) => col.insertOne(owned(doc), options),
       insertMany: (docs, options) => col.insertMany(docs.map(owned), options),
       updateOne: (q, change, options) => col.updateOne(scoped(q, scope(req)), change, options),
+      updateMany: (q, change, options) => col.updateMany(scoped(q, scope(req)), change, options),
       deleteOne: q => col.deleteOne(scoped(q, scope(req)))
     };
   } };

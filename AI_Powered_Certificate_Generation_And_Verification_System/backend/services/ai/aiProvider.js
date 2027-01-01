@@ -10,6 +10,15 @@ async function generateDesign({ system, user, signal }) {
   return generateLocalDesign({ system, user, signal });
 }
 
+function safeChildEnv() {
+  const allow = ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'PYTHONIOENCODING', 'NODE_ENV', 'AI_PROVIDER', 'AI_MODEL'];
+  const env = { PYTHONIOENCODING: 'utf-8' };
+  for (const key of allow) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  return env;
+}
+
 function generateLocalDesign({ system, user, signal }) {
   const provider = process.env.AI_PROVIDER || 'gemini';
   const model = process.env.AI_MODEL || 'gemini-2.5-flash';
@@ -18,7 +27,7 @@ function generateLocalDesign({ system, user, signal }) {
   return new Promise((resolve, reject) => {
     const child = spawn(pythonBin, [path.join(__dirname, 'provider_bridge.py')], {
       cwd: path.join(__dirname, '..', '..'),
-      env: process.env,
+      env: safeChildEnv(),
       stdio: ['pipe', 'pipe', 'pipe']
     });
 

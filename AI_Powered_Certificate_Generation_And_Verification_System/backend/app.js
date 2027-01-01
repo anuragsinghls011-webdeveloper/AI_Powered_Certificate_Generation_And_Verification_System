@@ -33,6 +33,7 @@ app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
   if (process.env.NODE_ENV === 'production') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
   }
@@ -56,13 +57,35 @@ app.use(cookieParser());
 // app.use('/api', browser.csrfGuard);
 
 // --- API Routes ---
-app.get('/api/health', async (req, res) => {
-  const redisOk = await redisHealthCheck();
+// Liveness probe (never hangs on external dependencies)
+app.get('/api/health', (_req, res) => {
   res.status(200).json({
     status: 'ok',
-    uptime: process.uptime(),
+    uptime: process.uptime()
+  });
+});
+
+// Readiness probe (checks MongoDB + bounded Redis ping)
+app.get('/api/ready', async (_req, res) => {
+  let mongoOk = false;
+  try {
+    const { getDB } = require('./config/db');
+    await Promise.race([
+      getDB().command({ ping: 1 }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('mongo ping timeout')), 1500))
+    ]);
+    mongoOk = true;
+  } catch (_err) {
+    mongoOk = false;
+  }
+  const redisOk = await redisHealthCheck(1500);
+  const ready = mongoOk;
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'degraded',
+    mongo: mongoOk ? 'connected' : 'disconnected',
     redis: redisOk ? 'connected' : 'disconnected',
-    queueSystem: redisOk ? 'bullmq' : 'legacy'
+    queueSystem: redisOk ? 'bullmq' : 'legacy',
+    uptime: process.uptime()
   });
 });
 
@@ -77,8 +100,8 @@ app.use('/api/templates', ...privateBoundary, templateRoutes);
 app.use('/api/ai', ...privateBoundary, aiRoutes);
 app.use('/api/certificates', ...privateBoundary, certificateRoutes);
 app.use('/api/analytics', ...privateBoundary, authMw.requirePermission('analytics.read'), analyticsRoutes);
-app.use('/api/reports', authMw.authenticateUser(), require('./routes/reportRoutes'));
-app.use('/api/admin/queues', ...privateBoundary, authMw.requirePermission('analytics.read'), buildDashboardRouter());
+app.use('/api/reports', ...privateBoundary, require('./routes/reportRoutes'));
+app.use('/api/admin/queues', ...privateBoundary, authMw.requireRole('admin', 'super_admin'), buildDashboardRouter());
 
 // --- Error Handler (must be last) ---
 

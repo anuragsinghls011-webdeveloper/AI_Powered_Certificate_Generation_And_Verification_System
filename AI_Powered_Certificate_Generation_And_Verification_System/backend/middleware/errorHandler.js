@@ -1,14 +1,19 @@
 /**
  * Centralized Express error-handling middleware.
- * Must be registered after all route handlers.
+ * Never leaks raw internal error messages on HTTP 500 responses.
  */
 function errorHandler(err, req, res, next) {
-  console.error('Unhandled error:', err.message || err);
+  if (res.headersSent) return next(err);
 
-  const statusCode = err.statusCode || 500;
-  const message = err.message || 'Internal Server Error';
+  const rawStatus = Number(err.statusCode || err.status);
+  const statusCode = Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
+  console.error(`[Error ${statusCode}] ${req.method} ${req.originalUrl}:`, err.message || err);
 
-  res.status(statusCode).json({ error: message });
+  const safeMessage = statusCode >= 500
+    ? (err.publicMessage || 'Internal server error')
+    : (err.publicMessage || err.message || 'Request failed');
+
+  res.status(statusCode).json({ error: safeMessage });
 }
 
 module.exports = errorHandler;

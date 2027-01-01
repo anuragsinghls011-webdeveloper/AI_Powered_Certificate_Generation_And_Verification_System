@@ -101,8 +101,13 @@ async function processRecord(db, jobDoc, record) {
   const directory = path.join(config.certDir, jobDoc.id);
   const fileName = `${record._id}.pdf`;
 
-  // Check if PDF already exists (idempotent)
-  const pdfCheck = await storageService.checkPdfExists(directory, fileName);
+  // Generate QR ONCE before rendering PDF so certificateRenderer reuses it instead of generating twice.
+  const qr = await QRCode.toDataURL(values.verification_url);
+  const qrBase64 = qr.replace(/^data:image\/png;base64,/, '');
+  values.qr_code_b64 = qrBase64;
+
+  // Check if PDF already exists (idempotent, uses HeadObject on R2)
+  const pdfCheck = await storageService.checkPdfExists(directory, fileName, jobDoc.organization_id);
   let filePath = pdfCheck.path;
   let pdf = null;
 
@@ -110,10 +115,9 @@ async function processRecord(db, jobDoc, record) {
     pdf = await storageService.getPdfBuffer(filePath);
   } else {
     pdf = await renderCertificatePdfBuffer(jobDoc.template_snapshot, values, { direct: true });
-    filePath = await storageService.uploadPdf(directory, fileName, pdf);
+    filePath = await storageService.uploadPdf(directory, fileName, pdf, jobDoc.organization_id);
   }
 
-  const qr = await QRCode.toDataURL(values.verification_url);
   const certificate = {
     issuance_key: record._id,
     organization_id: jobDoc.organization_id,
@@ -132,7 +136,7 @@ async function processRecord(db, jobDoc, record) {
     issuer_name: values.issuer_name,
     issuer_title: values.issuer_title,
     verification_url: values.verification_url,
-    qr_code_b64: qr.replace(/^data:image\/png;base64,/, ''),
+    qr_code_b64: qrBase64,
     status: 'Active',
     pdf_hash: hash(pdf),
     pdf_path: filePath,
@@ -159,7 +163,7 @@ async function processRecord(db, jobDoc, record) {
 
   let emailStatus = stored.email_status;
 
-  // Queue email delivery as a separate BullMQ job instead of inline send
+  // Queue email delivery with tiny ID-only payload (never copy multi-MB templateSnapshot into Redis)
   if (jobDoc.settings.email_enabled !== false && values.email && emailStatus !== 'sent') {
     try {
       await addEmailJob({
@@ -167,7 +171,6 @@ async function processRecord(db, jobDoc, record) {
         organizationId: jobDoc.organization_id,
         recordId: record._id,
         jobId: jobDoc.id,
-        templateSnapshot: jobDoc.template_snapshot,
         pdfPath: filePath
       });
       emailStatus = 'queued';
@@ -211,12 +214,16 @@ async function counts(db, jobDoc) {
  * @param {import('bullmq').Job} bullmqJob
  */
 async function processCertificateJob(bullmqJob) {
-  const { jobId } = bullmqJob.data;
+  const { jobId, organizationId } = bullmqJob.data;
   const db = getDB();
 
-  // Fetch the MongoDB job document
-  const jobDoc = await db.collection('bulk_jobs').findOne({ id: jobId });
+  // Fetch the MongoDB job document (scoped by organization when available)
+  const jobFilter = organizationId ? { id: jobId, organization_id: organizationId } : { id: jobId };
+  const jobDoc = await db.collection('bulk_jobs').findOne(jobFilter);
   if (!jobDoc) throw new Error(`Job ${jobId} not found in MongoDB`);
+  if (jobDoc.status === 'cancelled' || jobDoc.cancel_requested) {
+    return { status: 'cancelled' };
+  }
 
   // Mark as processing
   await db.collection('bulk_jobs').updateOne(
@@ -274,9 +281,12 @@ async function processCertificateJob(bullmqJob) {
   const totalRecords = allRecords.length;
 
   for (let i = 0; i < allRecords.length; i += CHUNK_SIZE) {
-    // Check cancellation from MongoDB
-    const current = await db.collection('bulk_jobs').findOne({ id: jobId });
-    if (current?.cancel_requested) {
+    // Project only cancellation fields instead of fetching multi-MB input_rows/template_snapshot every chunk
+    const current = await db.collection('bulk_jobs').findOne(
+      { id: jobId },
+      { projection: { _id: 0, cancel_requested: 1, status: 1 } }
+    );
+    if (current?.cancel_requested || current?.status === 'cancelled') {
       cancelled = true;
       break;
     }

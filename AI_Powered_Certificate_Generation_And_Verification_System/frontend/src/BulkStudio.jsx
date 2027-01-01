@@ -64,26 +64,37 @@ export default function BulkStudio({ notify }) {
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const pollRef = useRef(null);
+  const samplePdfUrlRef = useRef('');
 
   useEffect(() => {
+    const controller = new AbortController();
     (async () => {
       try {
         const [l, t, e, jh, sm] = await Promise.all([
-          axios.get(`${API}/bulk/limits`),
-          axios.get(`${API}/templates?view=picker`),
-          axios.get(`${API}/events`),
-          axios.get(`${API}/bulk/jobs`),
-          axios.get(`${API}/bulk/saved-mappings`),
+          axios.get(`${API}/bulk/limits`, { signal: controller.signal }),
+          axios.get(`${API}/templates?view=picker`, { signal: controller.signal }),
+          axios.get(`${API}/events`, { signal: controller.signal }),
+          axios.get(`${API}/bulk/jobs`, { signal: controller.signal }),
+          axios.get(`${API}/bulk/saved-mappings`, { signal: controller.signal }),
         ]);
+        if (controller.signal.aborted) return;
         setLimits(l.data);
         setTemplates(t.data);
         setEvents(e.data);
         setSelectedEventId(current => current || e.data[0]?.id || '');
         setJobHistory(jh.data);
         setSavedMappings(sm.data);
-      } catch (e) { /* ignore */ }
+      } catch (err) {
+        if (err.name !== 'CanceledError' && err.code !== 'ERR_CANCELED') {
+          notify?.('Failed to load bulk studio data. Please refresh.', 'error');
+        }
+      }
     })();
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+    return () => {
+      controller.abort();
+      if (pollRef.current) clearInterval(pollRef.current);
+      if (samplePdfUrlRef.current) URL.revokeObjectURL(samplePdfUrlRef.current);
+    };
   }, []);
 
   const goto = (idx) => setStepIdx(Math.max(0, Math.min(STEPS.length - 1, idx)));
@@ -166,6 +177,8 @@ export default function BulkStudio({ notify }) {
         mapping, defaults, row_index: 0
       }, { responseType: 'blob' });
       const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      if (samplePdfUrlRef.current) URL.revokeObjectURL(samplePdfUrlRef.current);
+      samplePdfUrlRef.current = url;
       setSamplePdfUrl(url);
     } catch (err) {
       notify?.('Sample preview failed', 'error');
@@ -194,9 +207,14 @@ export default function BulkStudio({ notify }) {
 
   const startPolling = (jobId) => {
     if (pollRef.current) clearInterval(pollRef.current);
+    let inFlight = false;
+    let consecutiveErrors = 0;
     const tick = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const res = await axios.get(`${API}/bulk/jobs/${jobId}`);
+        consecutiveErrors = 0;
         setActiveJob(res.data);
         if (['completed', 'completed_with_errors', 'failed', 'cancelled'].includes(res.data.status)) {
           clearInterval(pollRef.current);
@@ -204,7 +222,16 @@ export default function BulkStudio({ notify }) {
           const jh = await axios.get(`${API}/bulk/jobs`);
           setJobHistory(jh.data);
         }
-      } catch (e) { /* ignore */ }
+      } catch (err) {
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 5) {
+          clearInterval(pollRef.current);
+          pollRef.current = null;
+          notify?.('Lost connection while tracking job progress. Refresh job history to check status.', 'error');
+        }
+      } finally {
+        inFlight = false;
+      }
     };
     tick();
     pollRef.current = setInterval(tick, 1500);
@@ -296,7 +323,14 @@ export default function BulkStudio({ notify }) {
       setTimeout(() => URL.revokeObjectURL(url), 30000);
       notify?.('Error report downloaded');
     } catch (err) {
-      notify?.('Failed to download error report', 'error');
+      let message = 'Failed to download error report';
+      try {
+        if (err.response?.data instanceof Blob) {
+          const parsed = JSON.parse(await err.response.data.text());
+          if (parsed?.error) message = parsed.error;
+        }
+      } catch (_) {}
+      notify?.(message, 'error');
     }
   };
 
@@ -354,7 +388,7 @@ export default function BulkStudio({ notify }) {
       case 'upload': return !!uploadInfo;
       case 'preview': return !!uploadInfo;
       case 'map': return Object.values(mapping).includes('recipient_name');
-      case 'validate': return validation && (validation.summary.valid > 0 || jobSettings.include_invalid);
+      case 'validate': return validation && validation.summary.valid > 0;
       case 'template': return !!selectedTemplateId;
       case 'sample': return !!selectedTemplateId;
       case 'configure': return !!selectedEventId;
@@ -890,7 +924,7 @@ function SampleStep({ samplePdfUrl, generate, selectedTemplateId }) {
 }
 
 function ConfigureStep({ settings, setSettings, validation, defaults, setDefaults, events, selectedEventId, setSelectedEventId }) {
-  const willGenerate = validation ? validation.summary.valid + (settings.include_invalid ? validation.summary.invalid : 0) : 0;
+  const willGenerate = validation ? validation.summary.valid : 0;
   return (
     <div className="space-y-4">
       <div>

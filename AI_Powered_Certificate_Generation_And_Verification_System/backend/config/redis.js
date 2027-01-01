@@ -2,79 +2,98 @@
  * Redis connection singleton for BullMQ queues and workers.
  *
  * BullMQ requires separate ioredis connections for Queue (client) and Worker
- * (subscriber). This module exposes a factory that creates correctly configured
- * connections, plus a shared connection reference for queue producers.
- *
- * Environment:
- *   REDIS_URL  — full Redis/Valkey URI (default: redis://127.0.0.1:6379)
+ * (subscriber). This module tracks every created connection for graceful shutdown
+ * and implements a bounded, fail-fast health probe so outages never hang requests.
  */
 const IORedis = require('ioredis');
 
 const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
-
 const isSecure = REDIS_URL.startsWith('rediss://');
 
-/** Default ioredis options shared by every connection. */
 const baseOptions = {
-  maxRetriesPerRequest: null,   // Required by BullMQ — it handles retries itself
+  maxRetriesPerRequest: null, // Required by BullMQ — it handles retries itself
   enableReadyCheck: true,
+  connectTimeout: 5000,
   ...(isSecure ? { tls: { rejectUnauthorized: true } } : {}),
   retryStrategy(times) {
-    // Exponential backoff: 500ms, 1s, 2s, … capped at 15s
     return Math.min(times * 500, 15000);
   },
   reconnectOnError(err) {
-    // Auto-reconnect on READONLY errors (e.g. failover)
     return err.message.includes('READONLY');
   }
 };
 
-/**
- * Creates a new ioredis connection.
- * BullMQ needs a *separate* connection per Worker (subscriber mode).
- * Call this from worker files; do NOT share a single connection across workers.
- */
-function createRedisConnection() {
-  return new IORedis(REDIS_URL, { ...baseOptions });
+const _connections = new Set();
+let _sharedConnection = null;
+
+function attachErrorHandler(conn, label = 'Redis') {
+  conn.on('error', err => {
+    console.error(`[${label}] Connection error:`, err.message);
+  });
 }
 
-/** Shared connection for Queue producers (non-subscriber). */
-let _sharedConnection = null;
+function createRedisConnection() {
+  const conn = new IORedis(REDIS_URL, { ...baseOptions });
+  attachErrorHandler(conn, 'RedisWorker');
+  _connections.add(conn);
+  conn.on('end', () => _connections.delete(conn));
+  return conn;
+}
+
 function getSharedConnection() {
   if (!_sharedConnection) {
     _sharedConnection = new IORedis(REDIS_URL, { ...baseOptions });
-    _sharedConnection.on('error', err => {
-      console.error('[Redis] Connection error:', err.message);
-    });
+    attachErrorHandler(_sharedConnection, 'Redis');
     _sharedConnection.on('connect', () => {
       console.log('[Redis] Connected to', REDIS_URL.replace(/\/\/.*@/, '//***@'));
     });
+    _connections.add(_sharedConnection);
   }
   return _sharedConnection;
 }
 
 /**
- * Health check — resolves true if Redis responds to PING.
+ * Bounded fail-fast health check — never hangs when Redis is unreachable.
  */
-async function redisHealthCheck() {
+async function redisHealthCheck(timeoutMs = 1500) {
   if (!REDIS_URL) return false;
+  let probe = null;
+  let timer = null;
   try {
-    const conn = getSharedConnection();
-    const result = await conn.ping();
-    return result === 'PONG';
-  } catch (err) {
+    probe = new IORedis(REDIS_URL, {
+      ...(isSecure ? { tls: { rejectUnauthorized: true } } : {}),
+      connectTimeout: timeoutMs,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+      lazyConnect: true,
+      retryStrategy: () => null
+    });
+    probe.on('error', () => {});
+    const pingTask = (async () => {
+      await probe.connect();
+      const result = await probe.ping();
+      return result === 'PONG';
+    })();
+    const timeoutTask = new Promise(resolve => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+      if (timer.unref) timer.unref();
+    });
+    return await Promise.race([pingTask, timeoutTask]);
+  } catch (_err) {
     return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (probe) {
+      probe.disconnect();
+    }
   }
 }
 
-/**
- * Graceful shutdown — close all known connections.
- */
 async function closeRedis() {
-  if (_sharedConnection) {
-    await _sharedConnection.quit().catch(() => {});
-    _sharedConnection = null;
-  }
+  const all = Array.from(_connections);
+  _connections.clear();
+  _sharedConnection = null;
+  await Promise.allSettled(all.map(conn => conn.quit().catch(() => conn.disconnect())));
 }
 
 module.exports = {
