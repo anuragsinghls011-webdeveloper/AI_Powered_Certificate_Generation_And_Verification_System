@@ -269,7 +269,7 @@ function build(rawDb) {
             verification_url: `${process.env.APP_URL}/verify/${record.certificate_id}`,
             issuer_name: template.issuer_name,
             issuer_title: template.issuer_title
-          });
+          }, { direct: true });
           archive.append(pdfBuffer, { name: `${record.certificate_id || record._id}.pdf` });
         } catch (renderErr) {
           console.error(`[BulkZip] Fallback render failed for ${record.certificate_id}:`, renderErr.message);

@@ -168,18 +168,72 @@ function gradientLine(angleDeg, w, h) {
   return [cx - dx, cy - dy, cx + dx, cy + dy];
 }
 
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const FONTS_DIR = path.join(__dirname, '..', '..', 'storage', 'fonts');
+const FONT_FILES = {
+  'Montserrat': 'Montserrat.ttf', 'Montserrat-Italic': 'Montserrat-Italic.ttf',
+  'PlayfairDisplay': 'PlayfairDisplay.ttf', 'PlayfairDisplay-Italic': 'PlayfairDisplay-Italic.ttf',
+  'GreatVibes': 'GreatVibes.ttf', 'Oswald': 'Oswald.ttf',
+  'Lato': 'Lato.ttf', 'Lato-Bold': 'Lato-Bold.ttf', 'Lato-Italic': 'Lato-Italic.ttf', 'Lato-BoldItalic': 'Lato-BoldItalic.ttf',
+  'Merriweather': 'Merriweather.ttf', 'Merriweather-Bold': 'Merriweather-Bold.ttf', 'Merriweather-Italic': 'Merriweather-Italic.ttf', 'Merriweather-BoldItalic': 'Merriweather-BoldItalic.ttf',
+  'Cinzel': 'Cinzel.ttf', 'Lora': 'Lora.ttf', 'Lora-Italic': 'Lora-Italic.ttf', 'AlexBrush': 'AlexBrush.ttf'
+};
+const _fontCache = new Map();
+
+function getFontBuffer(fontName) {
+  if (_fontCache.has(fontName)) return _fontCache.get(fontName);
+  const file = FONT_FILES[fontName];
+  if (!file) return null;
+  const fullPath = path.join(FONTS_DIR, file);
+  try {
+    if (!fs.existsSync(fullPath)) {
+      _fontCache.set(fontName, null);
+      return null;
+    }
+    const buf = fs.readFileSync(fullPath);
+    _fontCache.set(fontName, buf);
+    return buf;
+  } catch (e) {
+    console.error(`Warning: Failed to load font ${fontName}`, e.message);
+    return null;
+  }
+}
+
+// Bounded LRU cache keyed by SHA-256 hash so repeated bulk/preview renders decode
+// template background/logo/signature base64 strings once instead of per certificate.
+const _imageCache = new Map();
+const IMAGE_CACHE_MAX_ENTRIES = 16;
+
 function dataUrlToBuffer(dataUrl) {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image')) return null;
-  const b64 = dataUrl.split(',')[1];
+  const key = crypto.createHash('sha256').update(dataUrl).digest('hex');
+  if (_imageCache.has(key)) {
+    const hit = _imageCache.get(key);
+    _imageCache.delete(key);
+    _imageCache.set(key, hit);
+    return hit;
+  }
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return null;
+  const b64 = dataUrl.slice(commaIdx + 1);
   if (!b64) return null;
   try {
-    return Buffer.from(b64, 'base64');
+    const buf = Buffer.from(b64, 'base64');
+    if (_imageCache.size >= IMAGE_CACHE_MAX_ENTRIES) {
+      const oldestKey = _imageCache.keys().next().value;
+      _imageCache.delete(oldestKey);
+    }
+    _imageCache.set(key, buf);
+    return buf;
   } catch {
     return null;
   }
 }
 
-/** Certificates persist a rendered QR; reuse it when present, else generate one. */
+/** Certificates persist a rendered QR; reuse it when present, else generate PNG Buffer directly. */
 async function qrBuffer(values) {
   if (values && values.qr_code_b64) {
     try {
@@ -189,8 +243,7 @@ async function qrBuffer(values) {
     }
   }
   try {
-    const dataUrl = await QRCode.toDataURL(values.verification_url || 'unknown');
-    return dataUrlToBuffer(dataUrl);
+    return await QRCode.toBuffer(values.verification_url || 'unknown', { type: 'png' });
   } catch {
     return null;
   }
@@ -521,42 +574,19 @@ async function renderCertificatePdfBuffer(template, values, { direct = false } =
   //   { recipient_name, email, event_title, issue_date, certificate_id, verification_url,
   //     organization_name, issuer_name, issuer_title, rank, score, ... }
   const doc = new PDFDocument({ layout: 'landscape', size: 'LETTER', margin: 0 });
-  // Cache font Buffers in memory so TTF files (e.g. 18 MB Merriweather) are read from disk once per process, not per PDF.
-  if (!renderCertificatePdfBuffer._fontCache) {
-    const cache = new Map();
-    const fs = require('fs');
-    const path = require('path');
-    const fontsDir = path.join(__dirname, '..', '..', 'storage', 'fonts');
-    const fontFiles = {
-      'Montserrat': 'Montserrat.ttf', 'Montserrat-Italic': 'Montserrat-Italic.ttf',
-      'PlayfairDisplay': 'PlayfairDisplay.ttf', 'PlayfairDisplay-Italic': 'PlayfairDisplay-Italic.ttf',
-      'GreatVibes': 'GreatVibes.ttf', 'Oswald': 'Oswald.ttf',
-      'Lato': 'Lato.ttf', 'Lato-Bold': 'Lato-Bold.ttf', 'Lato-Italic': 'Lato-Italic.ttf', 'Lato-BoldItalic': 'Lato-BoldItalic.ttf',
-      'Merriweather': 'Merriweather.ttf', 'Merriweather-Bold': 'Merriweather-Bold.ttf', 'Merriweather-Italic': 'Merriweather-Italic.ttf', 'Merriweather-BoldItalic': 'Merriweather-BoldItalic.ttf',
-      'Cinzel': 'Cinzel.ttf', 'Lora': 'Lora.ttf', 'Lora-Italic': 'Lora-Italic.ttf', 'AlexBrush': 'AlexBrush.ttf'
-    };
-    if (fs.existsSync(fontsDir)) {
-      for (const [fontName, file] of Object.entries(fontFiles)) {
-        const fullPath = path.join(fontsDir, file);
-        try {
-          if (fs.existsSync(fullPath)) cache.set(fontName, fs.readFileSync(fullPath));
-        } catch (e) {
-          console.error(`Warning: Failed to cache font ${fontName}`, e.message);
-        }
-      }
-    }
-    renderCertificatePdfBuffer._fontCache = cache;
-  }
+  const fieldsToRender = resolveFields(template);
+  const hasCustomFields = fieldsToRender.length > 0;
 
-  const fontCache = renderCertificatePdfBuffer._fontCache;
-  if (fontCache.size > 0) {
+  // Lazy-load ONLY fonts referenced by this template (avoids eagerly reading all 23.5 MB TTFs on disk).
+  if (hasCustomFields) {
     try {
       const neededFonts = new Set();
-      for (const field of resolveFields(template)) {
+      for (const field of fieldsToRender) {
+        if (field.visible === false) continue;
         neededFonts.add(resolvePdfFont(field.fontFamily, field.fontWeight, field.fontStyle));
       }
       for (const fontName of neededFonts) {
-        const buf = fontCache.get(fontName);
+        const buf = getFontBuffer(fontName);
         if (buf) doc.registerFont(fontName, buf);
       }
     } catch (e) {
@@ -573,9 +603,6 @@ async function renderCertificatePdfBuffer(template, values, { direct = false } =
 
   const pageW = doc.page.width;
   const pageH = doc.page.height;
-
-  const fieldsToRender = resolveFields(template);
-  const hasCustomFields = fieldsToRender.length > 0;
 
   if (hasCustomFields) {
     drawBackground(doc, template, pageW, pageH);

@@ -101,9 +101,9 @@ async function processRecord(db, jobDoc, record) {
   const directory = path.join(config.certDir, jobDoc.id);
   const fileName = `${record._id}.pdf`;
 
-  // Generate QR ONCE before rendering PDF so certificateRenderer reuses it instead of generating twice.
-  const qr = await QRCode.toDataURL(values.verification_url);
-  const qrBase64 = qr.replace(/^data:image\/png;base64,/, '');
+  // Generate QR PNG Buffer ONCE before rendering PDF so certificateRenderer reuses it directly.
+  const qrBuf = await QRCode.toBuffer(values.verification_url, { type: 'png' });
+  const qrBase64 = qrBuf.toString('base64');
   values.qr_code_b64 = qrBase64;
 
   // Check if PDF already exists (idempotent, uses HeadObject on R2)
