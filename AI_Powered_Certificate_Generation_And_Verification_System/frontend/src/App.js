@@ -11,6 +11,8 @@ import LandingPage from './pages/LandingPage';
 import { downloadEventReport, reportError } from './services/eventReports';
 import { useAuth } from './auth/AuthContext';
 
+const PricingPage = React.lazy(() => import('./pages/PricingPage'));
+
 const PreviewModal = React.lazy(() => import('./components/certificates/PreviewModal'));
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
 const EventsPage = React.lazy(() => import('./pages/EventsPage'));
@@ -72,6 +74,93 @@ function Workspace({ activeTab, setActiveTab }) {
     const search = window.location.search.toLowerCase();
     return path.startsWith('/verify') || search.includes('verify=') || search.includes('cert_id=');
   });
+  const [showPricingPublic, setShowPricingPublic] = useState(() => {
+    const path = window.location.pathname.replace(/\/$/, '').toLowerCase();
+    return path === '/pricing' || path.startsWith('/pricing/');
+  });
+
+  // Sync public routes on browser Back/Forward
+  useEffect(() => {
+    const handlePopState = () => {
+      const path = window.location.pathname.replace(/\/$/, '').toLowerCase();
+      const search = window.location.search.toLowerCase();
+      const isPricing = path === '/pricing' || path.startsWith('/pricing/');
+      const isVerify = path.startsWith('/verify') || search.includes('verify=') || search.includes('cert_id=');
+      const isAuth = path.startsWith('/auth') || search.includes('mode=login') || search.includes('mode=register');
+      setShowPricingPublic(isPricing);
+      setShowVerifyPublic(!isPricing && isVerify);
+      setShowAuth(!isPricing && !isVerify && isAuth);
+      if (isAuth) {
+        if (path.includes('register') || search.includes('mode=register')) setAuthMode('register');
+        else if (path.includes('forgot') || search.includes('mode=forgot')) setAuthMode('forgot');
+        else if (path.includes('reset-password') || search.includes('token=')) setAuthMode('reset');
+        else setAuthMode('login');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const openPublicHome = (sectionId) => {
+    setShowPricingPublic(false);
+    setShowVerifyPublic(false);
+    setShowAuth(false);
+    const targetUrl = sectionId ? `/#${sectionId}` : '/';
+    if (window.location.pathname !== '/' || window.location.search || window.location.hash !== (sectionId ? `#${sectionId}` : '')) {
+      window.history.pushState(null, '', targetUrl);
+    }
+    if (sectionId) {
+      window.setTimeout(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    } else {
+      window.scrollTo(0, 0);
+    }
+  };
+
+  const openPricingPublic = (sectionId) => {
+    setShowVerifyPublic(false);
+    setShowAuth(false);
+    setShowPricingPublic(true);
+    const nextUrl = sectionId ? `/pricing#${sectionId}` : '/pricing';
+    if (window.location.pathname + window.location.hash !== nextUrl) {
+      window.history.pushState(null, '', nextUrl);
+    }
+    if (sectionId) {
+      window.setTimeout(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    } else {
+      window.scrollTo(0, 0);
+    }
+  };
+
+  const openVerifyPublic = () => {
+    setShowPricingPublic(false);
+    setShowAuth(false);
+    setShowVerifyPublic(true);
+    if (!window.location.pathname.toLowerCase().startsWith('/verify')) {
+      window.history.pushState(null, '', '/verify');
+    }
+    window.scrollTo(0, 0);
+  };
+
+  const openAuthPublic = (mode, planId, billing, currency) => {
+    setShowPricingPublic(false);
+    setShowVerifyPublic(false);
+    setAuthMode(mode);
+    setShowAuth(true);
+    const params = new URLSearchParams();
+    if (mode === 'register' && planId) {
+      params.set('plan', planId);
+      if (billing) params.set('billing', billing);
+      if (currency) params.set('currency', currency);
+    }
+    const qs = params.toString();
+    const nextUrl = mode === 'register' ? `/auth/register${qs ? `?${qs}` : ''}` : `/auth/${mode}`;
+    window.history.pushState(null, '', nextUrl);
+    window.scrollTo(0, 0);
+  };
 
   // Event form state
   const [newEvent, setNewEvent] = useState({
@@ -97,7 +186,7 @@ function Workspace({ activeTab, setActiveTab }) {
   const reportsOpen = activeTab === 'reports';
   const [revision, refreshPage] = React.useReducer(value => value + 1, 0);
   useEffect(() => {
-    if (!user || authLoading) return;
+    if (!user || authLoading || showPricingPublic) return;
     const controller = new AbortController();
     const load = (path, apply) => axios.get(API + path, { signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) apply(data); })
@@ -120,7 +209,7 @@ function Workspace({ activeTab, setActiveTab }) {
       });
     }
     return () => controller.abort();
-  }, [activeTab, authLoading, user?.id, revision, showNotification]);
+  }, [activeTab, authLoading, user?.id, revision, showNotification, showPricingPublic]);
 
   useEffect(() => {
     if (!generationJob?.id || !['queued', 'processing'].includes(generationJob.status)) return undefined;
@@ -143,7 +232,9 @@ function Workspace({ activeTab, setActiveTab }) {
   }, [generationJob?.id, generationJob?.status]);
 
   useEffect(() => {
-    const url = `${window.location.pathname}${window.location.search}${reportsOpen ? '#reports' : ''}`;
+    const currentHash = window.location.hash;
+    const nextHash = reportsOpen ? '#reports' : (currentHash === '#reports' ? '' : currentHash);
+    const url = `${window.location.pathname}${window.location.search}${nextHash}`;
     window.history.replaceState(null, '', url);
   }, [reportsOpen]);
 
@@ -454,41 +545,68 @@ function Workspace({ activeTab, setActiveTab }) {
   };
 
   if (authLoading) return <div className="flex h-screen items-center justify-center text-slate-500">Loading...</div>;
+  // /pricing is always publicly accessible (for both signed-out and signed-in visitors)
+  if (showPricingPublic) {
+    return (
+      <React.Suspense fallback={<div className="flex h-screen items-center justify-center bg-slate-950 text-slate-300" role="status">Loading pricing...</div>}>
+        <PricingPage
+          isAuthenticated={Boolean(user)}
+          onBack={() => openPublicHome()}
+          onGoToDashboard={() => openPublicHome()}
+          onLogin={() => openAuthPublic('login')}
+          onRegister={(planId, billing, currency) => openAuthPublic('register', planId, billing, currency)}
+          onVerify={() => {
+            if (user) {
+              setShowPricingPublic(false);
+              setActiveTab('verify');
+              window.history.pushState(null, '', '/verify');
+            } else {
+              openVerifyPublic();
+            }
+          }}
+        />
+      </React.Suspense>
+    );
+  }
   if (!user) {
     if (showAuth) {
-      return <React.Suspense fallback={<div role="status">Loading sign in...</div>}><AuthPages initialMode={authMode} onBack={() => setShowAuth(false)} /></React.Suspense>;
+      return <React.Suspense fallback={<div role="status">Loading sign in...</div>}><AuthPages initialMode={authMode} onBack={() => openPublicHome()} /></React.Suspense>;
     }
     if (showVerifyPublic) {
       return (
         <div className="min-h-screen bg-slate-50 py-12 flex flex-col items-center">
-          <div className="w-full max-w-3xl px-4 mb-6 flex justify-between items-center">
-            <button 
-              onClick={() => {
-                setShowVerifyPublic(false);
-                if (window.location.pathname.startsWith('/verify')) {
-                  window.history.pushState(null, '', '/');
-                }
-              }} 
+          <div className="w-full max-w-3xl px-4 mb-6 flex justify-between items-center gap-3">
+            <button
+              onClick={() => openPublicHome()}
               className="text-slate-500 hover:text-slate-800 flex items-center gap-2 font-medium transition"
             >
               &larr; Back to Home
             </button>
-            <button
-              onClick={() => { setShowVerifyPublic(false); setAuthMode('login'); setShowAuth(true); }}
-              className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold rounded-xl transition shadow-sm"
-            >
-              Sign In
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => openPricingPublic()}
+                className="px-3 py-2 text-slate-600 hover:text-slate-900 text-xs font-semibold rounded-xl transition"
+              >
+                Pricing
+              </button>
+              <button
+                onClick={() => openAuthPublic('login')}
+                className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold rounded-xl transition shadow-sm"
+              >
+                Sign In
+              </button>
+            </div>
           </div>
           <VerifyPage apiBase={API} />
         </div>
       );
     }
     return (
-      <LandingPage 
-        onLogin={() => { setAuthMode('login'); setShowAuth(true); }} 
-        onRegister={() => { setAuthMode('register'); setShowAuth(true); }} 
-        onVerify={() => setShowVerifyPublic(true)}
+      <LandingPage
+        onLogin={() => openAuthPublic('login')}
+        onRegister={(planId, billing, currency) => openAuthPublic('register', planId, billing, currency)}
+        onVerify={openVerifyPublic}
+        onPricing={openPricingPublic}
       />
     );
   }

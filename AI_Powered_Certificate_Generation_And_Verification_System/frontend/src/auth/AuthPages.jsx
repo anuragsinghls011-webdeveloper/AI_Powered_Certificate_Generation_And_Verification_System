@@ -5,6 +5,7 @@ import React, { useState, useEffect } from 'react';
 import axios, { API } from '../services/api';
 import { Mail, Lock, User, ShieldCheck, KeyRound, ArrowRight, CheckCircle2, AlertTriangle, Award, Loader2 } from 'lucide-react';
 import { useAuth } from './AuthContext';
+import { sanitizePlanSelection } from '../data/pricingPlans';
 
 export default function AuthPages({ initialMode = 'login', onBack }) {
   const [mode, setMode] = useState(initialMode); // 'login' | 'register' | 'forgot' | 'reset' | 'verify'
@@ -166,6 +167,10 @@ function RegisterForm({ setMode }) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
+  const selectedPlan = React.useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return sanitizePlanSelection(params.get('plan'), params.get('billing'));
+  }, []);
 
   const handleSendCode = async () => {
     setErr('');
@@ -215,6 +220,18 @@ function RegisterForm({ setMode }) {
         <h3 className="text-2xl font-bold font-serif text-slate-900">Create your account</h3>
         <p className="text-sm text-slate-500 mt-1">The very first user becomes the workspace super-admin.</p>
       </div>
+      {selectedPlan && (
+        <div
+          data-testid="selected-plan-banner"
+          className="px-3.5 py-2.5 rounded-xl bg-brand-50 border border-brand-100 text-xs text-brand-900 flex items-center justify-between gap-2"
+        >
+          <span>
+            Selected plan: <strong className="font-bold">{selectedPlan.name}</strong> ·{' '}
+            <span className="capitalize">{selectedPlan.billing}</span> billing
+          </span>
+          <span className="text-brand-700 font-semibold whitespace-nowrap">Start free</span>
+        </div>
+      )}
       <Field icon={User} label="Full name" type="text" required autoComplete="name" disabled={codeSent}
         data-testid="register-name" value={name} onChange={(e) => setName(e.target.value)} />
       <Field icon={Mail} label="Email" type="email" required autoComplete="email" disabled={codeSent}
@@ -261,6 +278,10 @@ function ForgotForm({ setMode, setDevLinks }) {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
+  const selectedPlan = React.useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return sanitizePlanSelection(params.get('plan'), params.get('billing'));
+  }, []);
   const [err, setErr] = useState('');
   const submit = async (e) => {
     e.preventDefault();
@@ -293,6 +314,10 @@ function ResetForm() {
   const [pwd, setPwd] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
+  const selectedPlan = React.useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return sanitizePlanSelection(params.get('plan'), params.get('billing'));
+  }, []);
   const [err, setErr] = useState('');
   const submit = async (e) => {
     e.preventDefault();

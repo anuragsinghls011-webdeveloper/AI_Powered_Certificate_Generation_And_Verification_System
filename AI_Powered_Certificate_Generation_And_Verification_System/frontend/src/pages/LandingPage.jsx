@@ -1,64 +1,180 @@
-import React from 'react';
-import { Award, ShieldCheck, KeyRound, ArrowRight, Zap, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Award, ShieldCheck, KeyRound, ArrowRight, Zap, CheckCircle2, Menu, X } from 'lucide-react';
+import PricingSection from '../components/pricing/PricingSection';
+import PublicLandingFooter from '../components/pricing/PublicLandingFooter';
 
-export default function LandingPage({ onLogin, onRegister, onVerify }) {
+export default function LandingPage({ onLogin, onRegister, onVerify, onPricing }) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const hash = window.location.hash.replace('#', '');
+    if (hash) {
+      window.requestAnimationFrame(() => {
+        document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, []);
+
+  const scrollToSection = (sectionId) => {
+    setMobileMenuOpen(false);
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <div className="relative bg-slate-950 font-sans text-slate-100 pb-0 flex flex-col">
-      
+
       {/* Navbar fixed */}
-      <nav className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between gap-2 px-4 py-3 md:px-8 md:py-5 bg-slate-950/85 backdrop-blur-md border-b border-white/10 transition-all">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="p-1.5 sm:p-2 rounded-xl bg-brand-600 text-white shadow-lg shadow-brand-600/30 shrink-0">
-            <Award className="w-5 h-5 md:w-6 md:h-6" />
+      <nav className="fixed top-0 left-0 right-0 z-50 px-4 py-3 md:px-8 md:py-4 bg-slate-950/85 backdrop-blur-md border-b border-white/10 transition-all">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div className="p-1.5 sm:p-2 rounded-xl bg-brand-600 text-white shadow-lg shadow-brand-600/30 shrink-0">
+              <Award className="w-5 h-5 md:w-6 md:h-6" />
+            </div>
+            <span className="text-base sm:text-lg md:text-xl font-bold font-serif text-white truncate">CampusCert Pro</span>
           </div>
-          <span className="text-base sm:text-lg md:text-xl font-bold font-serif text-white truncate">CampusCert Pro</span>
+
+          {/* Desktop Nav */}
+          <div className="hidden md:flex items-center gap-2 lg:gap-4 shrink-0">
+            <button
+              type="button"
+              onClick={() => scrollToSection('features')}
+              className="px-3 py-2 text-sm font-medium text-slate-300 hover:text-white transition whitespace-nowrap"
+            >
+              Features
+            </button>
+            <button
+              type="button"
+              data-testid="landing-nav-pricing"
+              onClick={() => scrollToSection('pricing')}
+              className="px-3 py-2 text-sm font-medium text-slate-300 hover:text-white transition whitespace-nowrap"
+            >
+              Pricing
+            </button>
+            <button
+              type="button"
+              onClick={onVerify}
+              aria-label="Verify Certificate"
+              className="px-3 py-2 text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" /> <span>Verify</span>
+            </button>
+            <button
+              type="button"
+              onClick={onLogin}
+              className="px-3 py-2 text-sm font-semibold text-slate-300 hover:text-white transition whitespace-nowrap"
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => onRegister()}
+              className="px-4 py-2 text-sm font-bold bg-white text-slate-900 rounded-lg hover:bg-slate-200 transition shadow-md hover:shadow-lg whitespace-nowrap"
+            >
+              Get Started
+            </button>
+          </div>
+
+          {/* Mobile Controls */}
+          <div className="flex md:hidden items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => scrollToSection('pricing')}
+              className="px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:text-white transition whitespace-nowrap"
+            >
+              Pricing
+            </button>
+            <button
+              type="button"
+              onClick={onVerify}
+              aria-label="Verify Certificate"
+              className="p-2 rounded-lg text-emerald-400 hover:bg-white/5 transition"
+            >
+              <ShieldCheck className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="p-2 rounded-lg bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 transition"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 sm:gap-3 md:gap-4 shrink-0">
-          <button onClick={onVerify} aria-label="Verify Certificate" className="px-2 sm:px-3 py-2 md:px-4 text-xs sm:text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition flex items-center gap-1.5 whitespace-nowrap">
-            <ShieldCheck className="w-4 h-4 shrink-0" /> <span className="hidden sm:inline">Verify</span>
-          </button>
-          <button onClick={onLogin} className="px-2 sm:px-3 py-2 md:px-4 text-xs sm:text-sm font-semibold text-slate-300 hover:text-white transition whitespace-nowrap">Sign In</button>
-          <button onClick={onRegister} className="px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold bg-white text-slate-900 rounded-lg hover:bg-slate-200 transition shadow-md hover:shadow-lg whitespace-nowrap">Get Started</button>
-        </div>
+
+        {/* Mobile Menu Drawer */}
+        {mobileMenuOpen && (
+          <div className="md:hidden mt-3 pt-3 border-t border-white/10 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => scrollToSection('features')}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-200 hover:bg-white/5"
+            >
+              Features
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMobileMenuOpen(false); if (onPricing) onPricing(); else scrollToSection('pricing'); }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-200 hover:bg-white/5"
+            >
+              Pricing &amp; Plan Comparison
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMobileMenuOpen(false); onVerify(); }}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-emerald-400 hover:bg-white/5 flex items-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4" /> Verify Certificate
+            </button>
+            <div className="pt-2 mt-1 border-t border-white/10 flex gap-2">
+              <button
+                type="button"
+                onClick={() => { setMobileMenuOpen(false); onLogin(); }}
+                className="flex-1 py-2.5 text-sm font-semibold text-white bg-white/10 rounded-lg border border-white/10"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMobileMenuOpen(false); onRegister(); }}
+                className="flex-1 py-2.5 text-sm font-bold bg-white text-slate-900 rounded-lg"
+              >
+                Get Started
+              </button>
+            </div>
+          </div>
+        )}
       </nav>
 
       {/* Dynamic Background */}
-      <div
-        className="fixed inset-0 pointer-events-none z-0"
-      >
+      <div className="fixed inset-0 pointer-events-none z-0">
         <div className="absolute top-[-20%] left-[-10%] w-[50vw] h-[50vw] bg-brand-600/20 rounded-full blur-[120px]" />
         <div className="absolute bottom-[-10%] right-[-10%] w-[40vw] h-[40vw] bg-indigo-600/20 rounded-full blur-[120px]" />
       </div>
 
       {/* 1. Hero Section */}
       <div className="relative min-h-[100dvh] flex flex-col items-center justify-center px-4 pt-24 pb-12 sm:pt-28 overflow-hidden" style={{ perspective: '1200px' }}>
-        <div
-          className="relative z-10 grid lg:grid-cols-2 gap-10 lg:gap-12 items-center max-w-7xl mx-auto w-full px-1 sm:px-4 lg:px-8"
-        >
+        <div className="relative z-10 grid lg:grid-cols-2 gap-10 lg:gap-12 items-center max-w-7xl mx-auto w-full px-1 sm:px-4 lg:px-8">
           <div className="flex flex-col items-center lg:items-start text-center lg:text-left">
-            <div
-              className="inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-white/5 border border-white/10 backdrop-blur-md mb-6 sm:mb-8 max-w-full"
-            >
+            <div className="inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-white/5 border border-white/10 backdrop-blur-md mb-6 sm:mb-8 max-w-full">
               <Zap className="w-4 h-4 text-brand-400 shrink-0" />
               <span className="text-xs md:text-sm font-medium text-slate-300">The new standard in credential management</span>
             </div>
-            
-            <h1
-              className="text-3xl sm:text-4xl md:text-6xl lg:text-7xl font-bold font-serif leading-tight mb-5 sm:mb-6 bg-clip-text text-transparent bg-gradient-to-br from-white via-slate-200 to-slate-500"
-            >
+
+            <h1 className="text-3xl sm:text-4xl md:text-6xl lg:text-7xl font-bold font-serif leading-tight mb-5 sm:mb-6 bg-clip-text text-transparent bg-gradient-to-br from-white via-slate-200 to-slate-500">
               Issue secure certificates <br className="hidden lg:block"/> at the speed of light.
             </h1>
-            
-            <p
-              className="text-sm sm:text-base md:text-xl text-slate-400 max-w-lg mb-8 sm:mb-10"
-            >
+
+            <p className="text-sm sm:text-base md:text-xl text-slate-400 max-w-lg mb-8 sm:mb-10">
               CampusCert Pro automates bulk generation, protects sensitive data with AES-256 encryption and tamper-proof QR verification, and handles multi-role workflows flawlessly.
             </p>
-            
-            <div
-              className="flex flex-col sm:flex-row gap-3 sm:gap-4 w-full sm:w-auto"
-            >
-              <button onClick={onRegister} className="w-full sm:w-auto px-6 sm:px-8 py-3.5 sm:py-4 bg-brand-600 text-white rounded-xl font-bold text-base sm:text-lg hover:bg-brand-700 transition flex items-center justify-center gap-2 shadow-lg shadow-brand-600/25">
+
+            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 w-full sm:w-auto">
+              <button onClick={() => onRegister()} className="w-full sm:w-auto px-6 sm:px-8 py-3.5 sm:py-4 bg-brand-600 text-white rounded-xl font-bold text-base sm:text-lg hover:bg-brand-700 transition flex items-center justify-center gap-2 shadow-lg shadow-brand-600/25">
                 Start Building <ArrowRight className="w-5 h-5" />
               </button>
               <button onClick={onLogin} className="w-full sm:w-auto px-6 sm:px-8 py-3.5 sm:py-4 bg-white/5 text-white border border-white/10 rounded-xl font-bold text-base sm:text-lg hover:bg-white/10 transition backdrop-blur-sm">
@@ -68,9 +184,7 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
           </div>
 
           {/* 3D Animated Certificate Mockup */}
-          <div
-            className="certificate-mockup hidden lg:flex relative w-full aspect-[1.414/1] bg-white rounded-xl shadow-[0_0_80px_rgba(79,70,229,0.3)] overflow-hidden p-6"
-          >
+          <div className="certificate-mockup hidden lg:flex relative w-full aspect-[1.414/1] bg-white rounded-xl shadow-[0_0_80px_rgba(79,70,229,0.3)] overflow-hidden p-6">
             {/* Colorful gradient border wrapper */}
             <div className="absolute inset-0 m-4 rounded-xl p-[6px] bg-gradient-to-br from-brand-600 via-pink-500 to-amber-400 pointer-events-none shadow-lg">
               {/* Inner paper texture/gradient */}
@@ -87,7 +201,7 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
               <p className="text-sm text-brand-600 mb-8 uppercase tracking-widest font-bold">This certifies that</p>
               <h3 className="text-4xl font-serif text-transparent bg-clip-text bg-gradient-to-r from-brand-700 to-pink-600 mb-8 italic border-b border-brand-200 pb-2 px-12 drop-shadow-sm">Recieptent Name</h3>
               <p className="text-sm text-slate-700 max-w-sm mb-12 font-medium">Has successfully completed the advanced training program with outstanding performance and dedication.</p>
-              
+
               <div className="flex justify-between w-full px-8 mt-auto">
                 <div className="flex flex-col items-center">
                   <div className="w-32 h-px bg-brand-300 mb-2" />
@@ -108,11 +222,9 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
         </div>
       </div>
 
-      {/* 2. Features Section (3D Scroll) */}
-      <div className="relative z-10 lg:min-h-screen flex items-center justify-center px-4 py-14 sm:py-20 lg:py-32" style={{ perspective: '1200px' }}>
-        <div
-          className="grid md:grid-cols-3 gap-5 md:gap-8 max-w-6xl mx-auto w-full"
-        >
+      {/* 2. Features Section */}
+      <section id="features" className="relative z-10 flex items-center justify-center px-4 py-14 sm:py-20 lg:py-28 scroll-mt-20" style={{ perspective: '1200px' }}>
+        <div className="grid md:grid-cols-3 gap-5 md:gap-8 max-w-6xl mx-auto w-full">
           {[
             { icon: Zap, title: "Lightning Fast Bulk", desc: "Generate thousands of personalized PDFs in seconds using smart tags and drag-and-drop CSV data mapping." },
             { icon: ShieldCheck, title: "Tamper-Proof Verification", desc: "Every certificate contains a unique cryptographic signature and scannable QR code for instant global verification." },
@@ -130,23 +242,28 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
             </div>
           ))}
         </div>
-      </div>
+      </section>
 
-      {/* 3. CTA Section */}
-      <div className="relative z-10 lg:min-h-screen flex items-center justify-center px-4 py-12 sm:py-16 pb-16 sm:pb-20">
-        <div
-          className="max-w-4xl mx-auto w-full p-6 sm:p-10 md:p-20 rounded-3xl md:rounded-[3rem] bg-gradient-to-br from-brand-900 via-brand-800 to-indigo-900 text-center relative overflow-hidden border border-white/10 shadow-2xl shadow-brand-900/40"
-        >
+      {/* 3. Public Pricing Section */}
+      <PricingSection
+        id="pricing"
+        onSelectPlan={(planId, billing, currency) => onRegister(planId, billing, currency)}
+        onViewFullPricing={onPricing}
+      />
+
+      {/* 4. CTA Section */}
+      <div className="relative z-10 flex items-center justify-center px-4 py-12 sm:py-20 pb-20 sm:pb-28">
+        <div className="max-w-4xl mx-auto w-full p-6 sm:p-10 md:p-20 rounded-3xl md:rounded-[3rem] bg-gradient-to-br from-brand-900 via-brand-800 to-indigo-900 text-center relative overflow-hidden border border-white/10 shadow-2xl shadow-brand-900/40">
           <div className="absolute -top-24 -right-24 opacity-10">
             <Award className="w-72 h-72 md:w-96 md:h-96" />
           </div>
           <div className="relative z-10">
             <h2 className="text-2xl sm:text-3xl md:text-5xl font-bold font-serif text-white mb-4 sm:mb-6">Ready to upgrade your credentials?</h2>
             <p className="text-sm sm:text-lg md:text-xl text-slate-300 mb-8 sm:mb-10 max-w-2xl mx-auto">Join thousands of organizations issuing secure, stunning certificates with CampusCert Pro.</p>
-            <button onClick={onRegister} className="w-full sm:w-auto px-6 sm:px-10 py-4 sm:py-5 bg-white text-brand-900 rounded-2xl font-bold text-base sm:text-lg md:text-xl hover:bg-slate-100 transition shadow-xl inline-flex items-center justify-center gap-2 sm:gap-3 hover:scale-105 active:scale-95 duration-200">
+            <button onClick={() => onRegister()} className="w-full sm:w-auto px-6 sm:px-10 py-4 sm:py-5 bg-white text-brand-900 rounded-2xl font-bold text-base sm:text-lg md:text-xl hover:bg-slate-100 transition shadow-xl inline-flex items-center justify-center gap-2 sm:gap-3 hover:scale-105 active:scale-95 duration-200">
               Create your free account <ArrowRight className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
             </button>
-            <div className="mt-6 sm:mt-8 flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-6 text-xs sm:text-sm text-brand-200">
+            <div className="mt-6 sm:mt-8 flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-6 text-xs sm:text-sm text-brand-100">
               <span className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/> No credit card required</span>
               <span className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/> Setup in 2 minutes</span>
             </div>
@@ -154,60 +271,11 @@ export default function LandingPage({ onLogin, onRegister, onVerify }) {
         </div>
       </div>
 
-      {/* 4. Footer Section */}
-      <footer className="relative z-10 w-full border-t border-white/10 bg-slate-950/80 pt-16 pb-8 px-6 md:px-12 mt-auto">
-        <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
-          <div className="col-span-1 md:col-span-2">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="p-2 rounded-xl bg-brand-600 text-white shadow-lg shadow-brand-600/30">
-                <Award className="w-5 h-5" />
-              </div>
-              <span className="text-xl font-bold font-serif text-white">CampusCert Pro</span>
-            </div>
-            <p className="text-slate-400 max-w-sm mb-6">
-              Empowering institutions with secure, verifiable, and beautiful credentials at scale.
-            </p>
-            <div className="flex gap-4">
-              <a href="#" className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center hover:bg-brand-600 transition text-slate-300 hover:text-white">
-                <span className="sr-only">Twitter</span>
-                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.29 20.251c7.547 0 11.675-6.253 11.675-11.675 0-.178 0-.355-.012-.53A8.348 8.348 0 0022 5.92a8.19 8.19 0 01-2.357.646 4.118 4.118 0 001.804-2.27 8.224 8.224 0 01-2.605.996 4.107 4.107 0 00-6.993 3.743 11.65 11.65 0 01-8.457-4.287 4.106 4.106 0 001.27 5.477A4.072 4.072 0 012.8 9.713v.052a4.105 4.105 0 003.292 4.022 4.095 4.095 0 01-1.853.07 4.108 4.108 0 003.834 2.85A8.233 8.233 0 012 18.407a11.616 11.616 0 006.29 1.84" /></svg>
-              </a>
-              <a href="#" className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center hover:bg-brand-600 transition text-slate-300 hover:text-white">
-                <span className="sr-only">GitHub</span>
-                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path fillRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" clipRule="evenodd" /></svg>
-              </a>
-            </div>
-          </div>
-          
-          <div>
-            <h4 className="text-white font-semibold mb-4">Product</h4>
-            <ul className="space-y-3">
-              <li><a href="#" className="text-slate-400 hover:text-brand-400 transition">Features</a></li>
-              <li><a href="#" className="text-slate-400 hover:text-brand-400 transition">Pricing</a></li>
-              <li><a href="#" className="text-slate-400 hover:text-brand-400 transition">Security</a></li>
-              <li><a href="#" className="text-slate-400 hover:text-brand-400 transition">Enterprise</a></li>
-            </ul>
-          </div>
-          
-          <div>
-            <h4 className="text-white font-semibold mb-4">Company</h4>
-            <ul className="space-y-3">
-              <li><a href="#" className="text-slate-400 hover:text-brand-400 transition">About Us</a></li>
-              <li><a href="#" className="text-slate-400 hover:text-brand-400 transition">Careers</a></li>
-              <li><a href="#" className="text-slate-400 hover:text-brand-400 transition">Contact</a></li>
-              <li><a href="#" className="text-slate-400 hover:text-brand-400 transition">Privacy Policy</a></li>
-            </ul>
-          </div>
-        </div>
-        
-        <div className="max-w-6xl mx-auto pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-sm text-slate-500">
-          <p>© {new Date().getFullYear()} CampusCert Pro. All rights reserved.</p>
-          <div className="flex gap-6">
-            <a href="#" className="hover:text-slate-300 transition">Terms of Service</a>
-            <a href="#" className="hover:text-slate-300 transition">Privacy Policy</a>
-          </div>
-        </div>
-      </footer>
+      {/* 5. Shared Public Footer */}
+      <PublicLandingFooter
+        onNavigatePricing={onPricing}
+        onNavigateVerify={onVerify}
+      />
     </div>
   );
 }
