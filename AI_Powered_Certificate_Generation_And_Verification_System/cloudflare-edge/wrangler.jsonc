@@ -1,0 +1,80 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "campuscert-edge",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-24",
+  "workers_dev": true,
+
+  // 100% FREE — Workers Logs / Observability
+  "observability": {
+    "enabled": true
+  },
+
+  // 100% FREE — Serve built React SPA from Cloudflare global CDN (unlimited bandwidth, commercial SaaS OK)
+  // Build frontend first (`npm run build` in ../frontend) before running `npx wrangler deploy`.
+  "assets": {
+    "directory": "../frontend/build",
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*",
+      "/verify/*",
+      "/og/*",
+      "/edge/*",
+      "/internal/*"
+    ]
+  },
+
+  // 100% FREE — Workers AI (10,000 Neurons/day free backup AI via POST /edge/ai/assist)
+  "ai": {
+    "binding": "AI"
+  },
+
+  // 100% FREE — Cron Trigger (up to 5 free on account; pings Render /api/health every 14 min)
+  // Set ENABLE_KEEPALIVE_CRON to "false" if you want Render Free to sleep when idle.
+  "triggers": {
+    "crons": ["*/14 * * * *"]
+  },
+
+  "vars": {
+    "BACKEND_ORIGIN": "https://ai-powered-certificate-generation-and.onrender.com",
+    "ENABLE_KEEPALIVE_CRON": "true",
+    "VERIFY_CACHE_TTL_SECONDS": "60",
+    "OG_CACHE_TTL_SECONDS": "300",
+    "AI_TEXT_MODEL": "@cf/zai-org/glm-4.7-flash",
+    "AI_VISION_MODEL": "@cf/google/gemma-4-26b-a4b-it"
+  }
+
+  // --- OPTIONAL FREE SERVICES (Uncomment as you enable them) ---
+
+  // 1) Cloudflare R2 Object Storage (10 GB/mo free, $0 egress)
+  // Uncomment AFTER adding payment method & creating bucket `campuscert-pdfs` in Dashboard:
+  // , "r2_buckets": [
+  //   {
+  //     "binding": "CERT_BUCKET",
+  //     "bucket_name": "campuscert-pdfs"
+  //   }
+  // ]
+
+  // 2) Cloudflare Workers KV (100k reads/day, 1k writes/day, 1 GB free)
+  // Run: `npx wrangler kv namespace create EDGE_CACHE`, then uncomment and paste ID:
+  // , "kv_namespaces": [
+  //   {
+  //     "binding": "EDGE_CACHE",
+  //     "id": "<PASTE_KV_NAMESPACE_ID>"
+  //   }
+  // ]
+
+  // 3) Cloudflare Queues (10,000 ops/day free, 24h retention — webhooks/async tasks)
+  // Run: `npx wrangler queues create campuscert-events`, then uncomment:
+  // , "queues": {
+  //   "producers": [
+  //     { "binding": "CERT_EVENTS_QUEUE", "queue": "campuscert-events" }
+  //   ]
+  // }
+
+  // 4) Custom Domain (Free SSL + WAF + DDoS once you add a domain to Cloudflare DNS)
+  // , "routes": [
+  //   { "pattern": "app.yourdomain.com", "custom_domain": true }
+  // ]
+}

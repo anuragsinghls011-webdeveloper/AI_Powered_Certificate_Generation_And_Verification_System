@@ -1,6 +1,6 @@
 const { generateDrawnFrame } = require('./geminiDrawnFrame');
 const { imageSize } = require('image-size');
-const { AiProviderError, providerError } = require('./aiHttpProvider');
+const { AiProviderError, providerError, buildGeminiUrl, applyGatewayAuth } = require('./aiHttpProvider');
 
 async function generateBackground({ prompt, style, signal }) {
   const key = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
@@ -16,8 +16,8 @@ async function generateBackground({ prompt, style, signal }) {
   };
   let response, body;
   try {
-    response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    response = await fetch(buildGeminiUrl(model), {
+      method: 'POST', headers: applyGatewayAuth({ 'Content-Type': 'application/json', 'x-goog-api-key': key }),
       body: JSON.stringify(payload), signal: requestSignal
     });
     if (response.ok) body = await response.json();

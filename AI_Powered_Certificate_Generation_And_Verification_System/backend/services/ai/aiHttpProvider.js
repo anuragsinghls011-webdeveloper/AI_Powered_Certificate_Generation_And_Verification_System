@@ -11,6 +11,39 @@ class AiProviderError extends Error {
 
 const key = name => (process.env[name] || '').trim();
 
+const CF_GATEWAY_REGEX = /^https:\/\/gateway\.ai\.cloudflare\.com\/v1\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/;
+
+function getCfAiGatewayBase() {
+  const raw = key('CF_AI_GATEWAY_URL').replace(/\/+$/, '');
+  if (!raw) return null;
+  if (!CF_GATEWAY_REGEX.test(raw)) {
+    throw new AiProviderError('AI_REQUEST_REJECTED', 'Invalid CF_AI_GATEWAY_URL setting. Expected https://gateway.ai.cloudflare.com/v1/<account>/<gateway>.');
+  }
+  return raw;
+}
+
+function buildGeminiUrl(model) {
+  const gw = getCfAiGatewayBase();
+  return gw
+    ? `${gw}/google-ai-studio/v1beta/models/${model}:generateContent`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
+
+function buildOpenAiUrl() {
+  const gw = getCfAiGatewayBase();
+  return gw
+    ? `${gw}/openai/v1/chat/completions`
+    : 'https://api.openai.com/v1/chat/completions';
+}
+
+function applyGatewayAuth(headers) {
+  const gwToken = key('CF_AI_GATEWAY_TOKEN');
+  if (gwToken && getCfAiGatewayBase()) {
+    headers['cf-aig-authorization'] = `Bearer ${gwToken}`;
+  }
+  return headers;
+}
+
 function configuredProvider() {
   if (process.env.AI_PROVIDER === 'local') return null;
   if (process.env.AI_PROVIDER === 'openai' && key('OPENAI_API_KEY')) return 'openai';
@@ -56,12 +89,10 @@ async function requestDesign({ system, user, sketchBase64, sketchMime, signal, p
       if (isGemini && !/^[a-zA-Z0-9._-]+$/.test(model)) {
         throw new AiProviderError('AI_MODEL_UNAVAILABLE', 'The backend AI model setting is invalid.');
       }
-      const url = isGemini
-        ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
-        : 'https://api.openai.com/v1/chat/completions';
-      const headers = isGemini
+      const url = isGemini ? buildGeminiUrl(model) : buildOpenAiUrl();
+      const headers = applyGatewayAuth(isGemini
         ? { 'Content-Type': 'application/json', 'x-goog-api-key': key('GEMINI_API_KEY') || key('GOOGLE_API_KEY') }
-        : { 'Content-Type': 'application/json', Authorization: `Bearer ${key('OPENAI_API_KEY')}` };
+        : { 'Content-Type': 'application/json', Authorization: `Bearer ${key('OPENAI_API_KEY')}` });
       const payload = isGemini ? {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [
@@ -132,4 +163,4 @@ async function requestDesign({ system, user, sketchBase64, sketchMime, signal, p
   }
 }
 
-module.exports = { AiProviderError, configuredProvider, requestDesign, providerError };
+module.exports = { AiProviderError, configuredProvider, requestDesign, providerError, buildGeminiUrl, applyGatewayAuth };
