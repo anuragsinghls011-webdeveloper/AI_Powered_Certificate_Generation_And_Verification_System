@@ -52,11 +52,41 @@ function getSharedConnection() {
   return _sharedConnection;
 }
 
+let _lastHealth = { ok: false, at: 0 };
+const HEALTH_CACHE_MS = 3000;
+
 /**
- * Bounded fail-fast health check — never hangs when Redis is unreachable.
+ * Bounded fail-fast health check — reuses the shared connection when ready
+ * instead of opening a fresh TLS handshake on every API request.
  */
-async function redisHealthCheck(timeoutMs = 1500) {
+async function redisHealthCheck(timeoutMs = 2500) {
   if (!REDIS_URL) return false;
+
+  if (Date.now() - _lastHealth.at < HEALTH_CACHE_MS) {
+    return _lastHealth.ok;
+  }
+
+  // Fast path: reuse existing ready shared connection
+  if (_sharedConnection && _sharedConnection.status === 'ready') {
+    let timer = null;
+    try {
+      const ok = await Promise.race([
+        _sharedConnection.ping().then(res => res === 'PONG'),
+        new Promise(resolve => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+          if (timer.unref) timer.unref();
+        })
+      ]);
+      _lastHealth = { ok, at: Date.now() };
+      return ok;
+    } catch (_err) {
+      _lastHealth = { ok: false, at: Date.now() };
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   let probe = null;
   let timer = null;
   try {
@@ -78,8 +108,11 @@ async function redisHealthCheck(timeoutMs = 1500) {
       timer = setTimeout(() => resolve(false), timeoutMs);
       if (timer.unref) timer.unref();
     });
-    return await Promise.race([pingTask, timeoutTask]);
+    const ok = await Promise.race([pingTask, timeoutTask]);
+    _lastHealth = { ok, at: Date.now() };
+    return ok;
   } catch (_err) {
+    _lastHealth = { ok: false, at: Date.now() };
     return false;
   } finally {
     if (timer) clearTimeout(timer);

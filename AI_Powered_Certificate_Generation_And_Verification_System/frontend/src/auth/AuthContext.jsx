@@ -89,6 +89,13 @@ export function AuthProvider({ children }) {
           cfg._retried = true;
           const ok = await silentRefresh();
           if (ok) return axios(cfg);
+          // Refresh failed — clear dead session instead of stranding the user in a broken UI
+          clearTokens();
+          setUser(null);
+          setMembership(null);
+          setMemberships([]);
+          setOrganization(null);
+          setError('Your session expired. Please sign in again.');
         }
         return Promise.reject(err);
       }

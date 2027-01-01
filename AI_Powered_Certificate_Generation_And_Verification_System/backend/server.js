@@ -51,8 +51,14 @@ async function start() {
           console.log(`[Server] Recovered ${recovered} stale event report(s)`);
         }
   
-        // Recover stale bulk jobs too
+        // Recover stale bulk jobs at boot and sweep periodically so no job stays orphaned if enqueue blips
         await recoverStaleBulkJobs(db);
+        staleJobSweeper = setInterval(() => {
+          recoverStaleBulkJobs(db, 60_000).catch(err =>
+            console.error('[Server] Periodic bulk job recovery error:', err.message)
+          );
+        }, 60_000);
+        if (staleJobSweeper.unref) staleJobSweeper.unref();
       } else {
         console.warn('[Server] Redis NOT available — falling back to legacy setInterval schedulers');
         console.warn('[Server] Set REDIS_URL in .env for durable queue processing');
@@ -78,19 +84,25 @@ async function start() {
 }
 
 let activeHttpServer = null;
+let staleJobSweeper = null;
 let shuttingDown = false;
 
 /** Re-enqueue MongoDB jobs not yet handed to BullMQ. BullMQ owns active jobs. */
-async function recoverStaleBulkJobs(db) {
+async function recoverStaleBulkJobs(db, minAgeMs = 0) {
   const { addCertificateJob } = require('./queues');
   const config = require('./config/security');
 
-  // A processing job may belong to a healthy worker in another API instance.
-  const staleJobs = await db.collection('bulk_jobs').find({
+  const query = {
     status: 'queued',
     attempts: { $lt: config.jobAttempts },
     $or: [{ next_attempt_at: { $lte: new Date() } }, { next_attempt_at: { $exists: false } }]
-  }).toArray();
+  };
+  if (minAgeMs > 0) {
+    query.created_at = { $lte: new Date(Date.now() - minAgeMs).toISOString() };
+  }
+
+  // A processing job may belong to a healthy worker in another API instance.
+  const staleJobs = await db.collection('bulk_jobs').find(query).limit(20).toArray();
 
   let recovered = 0;
   for (const job of staleJobs) {
@@ -119,6 +131,10 @@ async function gracefulShutdown(signal) {
   console.log(`\n[Server] Received ${signal}. Shutting down gracefully...`);
 
   try {
+    if (staleJobSweeper) {
+      clearInterval(staleJobSweeper);
+      staleJobSweeper = null;
+    }
     if (activeHttpServer) {
       await new Promise(resolve => activeHttpServer.close(() => resolve()));
     }

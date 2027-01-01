@@ -96,17 +96,29 @@ const generateBulkCertificates = handle(async (req, res) => {
   const job = await submitJob(req, { rows, event_id: req.body.event_id, template_id: req.body.template_id,
     mapping, defaults: { issue_date: req.body.issue_date || todayISO() }, settings: { email_enabled: false, zip_enabled: true }, action: 'simple-bulk' });
 
-  // Push to BullMQ queue
-  try {
-    if (await redisHealthCheck()) {
-      await addCertificateJob({
-        jobId: job.id,
-        organizationId: req.organization.id,
-        createdBy: req.user.id
+  // Push to BullMQ only when job is queued (never re-run already completed jobs on idempotent retry).
+  // Attempt enqueue directly with a bounded timeout instead of gating on a fragile 1.5s fresh TLS probe.
+  if (job.status === 'queued') {
+    let enqueued = false;
+    try {
+      await Promise.race([
+        addCertificateJob({
+          jobId: job.id,
+          organizationId: req.organization.id,
+          createdBy: req.user.id
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('BullMQ enqueue timeout')), 5000))
+      ]);
+      enqueued = true;
+    } catch (queueError) {
+      console.warn('[CertCtrl] BullMQ enqueue failed:', queueError.message);
+    }
+    if (!enqueued && process.env.DISABLE_WORKERS === 'true') {
+      return res.status(503).json({
+        error: 'Background queue is temporarily unavailable. Please retry in a moment.',
+        job_id: job.id
       });
     }
-  } catch (queueError) {
-    console.warn('[CertCtrl] BullMQ enqueue failed:', queueError.message);
   }
 
   res.status(202).json({ message: 'Certificate job queued', job_id: job.id, count: job.total_records });

@@ -234,6 +234,7 @@ function Workspace({ activeTab, setActiveTab }) {
     if (!generationJob?.id || !['queued', 'processing'].includes(generationJob.status)) return undefined;
     let disposed = false;
     let inFlight = false;
+    let consecutiveErrors = 0;
     const controller = new AbortController();
     const timer = setInterval(async () => {
       if (inFlight) return;
@@ -241,6 +242,7 @@ function Workspace({ activeTab, setActiveTab }) {
       try {
         const { data } = await axios.get(`${API}/bulk/jobs/${generationJob.id}`, { signal: controller.signal });
         if (disposed) return;
+        consecutiveErrors = 0;
         setGenerationJob(data);
         if (!['queued', 'processing'].includes(data.status)) {
           clearInterval(timer);
@@ -249,7 +251,15 @@ function Workspace({ activeTab, setActiveTab }) {
         }
       } catch (error) {
         if (error.name === 'CanceledError' || error.code === 'ERR_CANCELED') return;
-        if (!disposed) {
+        if (disposed) return;
+        if (error.response?.status === 401) {
+          clearInterval(timer);
+          setGenerationJob(job => ({ ...job, status: 'unavailable' }));
+          showNotification('Session expired. Please sign in again to check job progress.', 'error');
+          return;
+        }
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 3) {
           clearInterval(timer);
           setGenerationJob(job => ({ ...job, status: 'unavailable' }));
           showNotification('Unable to read job progress. Open Smart Bulk Studio to check the job.', 'error');

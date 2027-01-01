@@ -22,6 +22,10 @@ function isBackendRequest(config) {
 const tokenInterceptor = (config) => {
   // Never leak Bearer JWT tokens to arbitrary third-party origins.
   if (!isBackendRequest(config)) return config;
+  // Never attach a stale/expired Bearer token onto refresh/login/register calls.
+  if (/\/auth\/(refresh|login|register|forgot-password|reset-password|send-registration-otp)(?:$|\?)/.test(String(config?.url || ''))) {
+    return config;
+  }
   const token = localStorage.getItem('access_token');
   if (token) {
     config.headers = config.headers || {};
