@@ -189,9 +189,23 @@ function Workspace({ activeTab, setActiveTab }) {
   useEffect(() => {
     if (!user || authLoading || showPricingPublic) return;
     const controller = new AbortController();
-    const load = (path, apply) => axios.get(API + path, { signal: controller.signal })
+    const retryTimers = new Set();
+    const load = (path, apply, attempt = 0) => axios.get(API + path, { signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) apply(data); })
-      .catch(err => { if (!controller.signal.aborted) showNotification(err.response?.data?.error || 'Unable to load workspace data', 'error'); });
+      .catch(err => {
+        if (controller.signal.aborted) return;
+        const status = err.response?.status;
+        const isTransient = !status || status === 502 || status === 503 || status === 504;
+        if (isTransient && attempt < 2) {
+          const timerId = setTimeout(() => {
+            retryTimers.delete(timerId);
+            if (!controller.signal.aborted) load(path, apply, attempt + 1);
+          }, (attempt + 1) * 1500);
+          retryTimers.add(timerId);
+          return;
+        }
+        showNotification(err.response?.data?.error || 'Unable to load workspace data', 'error');
+      });
 
     if (['dashboard', 'events', 'bulk', 'repository'].includes(activeTab)) {
       load('/events', rows => {
@@ -209,7 +223,11 @@ function Workspace({ activeTab, setActiveTab }) {
         if (rows.length) setBulkData(prev => prev.template_id ? prev : { ...prev, template_id: rows[0].id });
       });
     }
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      retryTimers.forEach(clearTimeout);
+      retryTimers.clear();
+    };
   }, [activeTab, authLoading, user?.id, revision, showNotification, showPricingPublic]);
 
   useEffect(() => {
