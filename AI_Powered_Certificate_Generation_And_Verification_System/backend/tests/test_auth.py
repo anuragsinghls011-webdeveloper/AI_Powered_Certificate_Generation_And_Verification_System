@@ -79,7 +79,7 @@ class TestRegister:
         d = r.json()
         assert d["user"]["email"] == email.lower()
         assert d["organization"]["id"]
-        assert d["membership"]["role"] in ("REDACTED_PASSWORD", "REDACTED_PASSWORD")
+        assert d["membership"]["role"] in ("super_admin", "editor")
         assert d["access_token"]
         # cookies set (HttpOnly on Set-Cookie)
         set_cookie = r.headers.get("set-cookie", "")
@@ -106,7 +106,7 @@ class TestLogin:
         assert r.status_code == 200, r.text
         d = r.json()
         assert d["user"]["email"] == ADMIN_EMAIL
-        assert d["membership"]["role"] == "REDACTED_PASSWORD"
+        assert d["membership"]["role"] == "super_admin"
         assert "access_token" in s.cookies
         assert "refresh_token" in s.cookies
 
@@ -143,7 +143,7 @@ class TestMe:
         d = r.json()
         assert d["user"]["email"] == ADMIN_EMAIL
         assert isinstance(d["memberships"], list) and len(d["memberships"]) >= 1
-        assert d["active_membership"]["role"] == "REDACTED_PASSWORD"
+        assert d["active_membership"]["role"] == "super_admin"
 
 
 # -------- Refresh + reuse detection --------
@@ -362,7 +362,7 @@ class TestSecurityHeaders:
 
 # -------- Members / RBAC --------
 class TestMembers:
-    def test_REDACTED_PASSWORD_can_list_members(self):
+    def test_super_admin_can_list_members(self):
         s = _admin_session()
         r = s.get(f"{API}/auth/members")
         assert r.status_code == 200, r.text

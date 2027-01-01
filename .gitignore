@@ -9,7 +9,7 @@ credentials.json
 .credentials
 .cloudflare.secrets.json
 
-# Caches, REDACTED_PASSWORD & test artifacts
+# Caches, editor & test artifacts
 .pytest_cache/
 .kilo/
 testsprite_tests/tmp/
