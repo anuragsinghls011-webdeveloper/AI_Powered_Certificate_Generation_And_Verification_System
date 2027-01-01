@@ -16,16 +16,16 @@ const { Worker } = require('bullmq');
 const crypto = require('crypto');
 const path = require('path');
 const QRCode = require('qrcode');
+const pLimit = require('p-limit');
 const { createRedisConnection } = require('../config/redis');
 const { getDB } = require('../config/db');
 const config = require('../config/security');
 const { renderCertificatePdfBuffer } = require('../modules/bulkGeneration/certificateRenderer');
 const { invertMapping } = require('../modules/bulkGeneration/validationEngine');
-const { deliverCertificate } = require('../services/certificateEmailService');
 const storageService = require('../services/storageService');
 const { generateCertId } = require('../utils/helpers');
 const { encryptField, blindIndex } = require('../utils/crypto');
-const { addEmailJob } = require('./index');
+const { addEmailJob, getQueues } = require('./index');
 
 const now = () => new Date().toISOString();
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -34,8 +34,8 @@ function sanitizeFileName(name) {
   return String(name || 'certificate').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120) || 'certificate';
 }
 
-function valuesFor(job, record, certId) {
-  const inv = invertMapping(job.mapping);
+function valuesFor(job, record, certId, preInvertedMapping) {
+  const inv = preInvertedMapping || invertMapping(job.mapping);
   const row = record.row || {};
 
   const pick = (fieldType, aliases = []) => {
@@ -80,22 +80,11 @@ function valuesFor(job, record, certId) {
 }
 
 /**
- * Process a single certificate record.
- * Generates PDF, uploads, writes certificate to DB, optionally queues email.
+ * Render and upload a single record's PDF + QR without doing per-record DB writes,
+ * so the chunk runner can batch MongoDB updates and email enqueueing efficiently.
  */
-async function processRecord(db, jobDoc, record) {
-  let certId = record.certificate_id;
-  if (!certId) {
-    const candidate = generateCertId();
-    const stored = await db.collection('bulk_records').findOneAndUpdate(
-      { _id: record._id, organization_id: jobDoc.organization_id, certificate_id: null },
-      { $set: { certificate_id: candidate } },
-      { returnDocument: 'after' }
-    );
-    certId = stored?.certificate_id || (await db.collection('bulk_records').findOne({ _id: record._id })).certificate_id;
-  }
-
-  const values = valuesFor(jobDoc, record, certId);
+async function buildRecordArtifact(jobDoc, record, certId, preInvertedMapping) {
+  const values = valuesFor(jobDoc, record, certId, preInvertedMapping);
   if (!values.recipient_name) throw new Error('Recipient name is required');
 
   const directory = path.join(config.certDir, jobDoc.id);
@@ -112,11 +101,14 @@ async function processRecord(db, jobDoc, record) {
   let pdf = null;
 
   if (pdfCheck.exists) {
-    pdf = await storageService.getPdfBuffer(filePath);
+    pdf = await storageService.getPdfBuffer(filePath, jobDoc.organization_id);
   } else {
     pdf = await renderCertificatePdfBuffer(jobDoc.template_snapshot, values, { direct: true });
     filePath = await storageService.uploadPdf(directory, fileName, pdf, jobDoc.organization_id);
   }
+
+  const pdfHash = hash(pdf);
+  const wantEmail = jobDoc.settings.email_enabled !== false && Boolean(values.email);
 
   const certificate = {
     issuance_key: record._id,
@@ -138,62 +130,192 @@ async function processRecord(db, jobDoc, record) {
     verification_url: values.verification_url,
     qr_code_b64: qrBase64,
     status: 'Active',
-    pdf_hash: hash(pdf),
+    pdf_hash: pdfHash,
     pdf_path: filePath,
     bulk_job_id: jobDoc.id,
     sent_email: false,
-    email_status: jobDoc.settings.email_enabled !== false && values.email ? 'queued' : 'skipped',
+    email_status: wantEmail ? 'queued' : 'skipped',
     created_at: jobDoc.created_at
   };
 
-  try {
-    await db.collection('certificates').updateOne(
-      { issuance_key: record._id },
-      { $setOnInsert: certificate },
-      { upsert: true }
-    );
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-  }
+  return { record, certId, filePath, pdfHash, wantEmail, certificate };
+}
 
-  const stored = await db.collection('certificates').findOne({
-    issuance_key: record._id,
-    organization_id: jobDoc.organization_id
-  });
-
-  let emailStatus = stored.email_status;
-
-  // Queue email delivery with tiny ID-only payload (never copy multi-MB templateSnapshot into Redis)
-  if (jobDoc.settings.email_enabled !== false && values.email && emailStatus !== 'sent') {
-    try {
-      await addEmailJob({
-        certId: certId,
-        organizationId: jobDoc.organization_id,
-        recordId: record._id,
-        jobId: jobDoc.id,
-        pdfPath: filePath
+/**
+ * Process a single chunk with bounded p-limit concurrency and batched MongoDB bulkWrites.
+ * Cuts ~6 sequential DB round-trips/record down to ~4 batched operations per chunk.
+ */
+async function processChunk(db, jobDoc, chunk, preInvertedMapping, limit) {
+  // 1. Pre-assign certificate IDs for records that don't have one yet (single bulkWrite).
+  const missingIdOps = [];
+  for (const record of chunk) {
+    if (!record.certificate_id) {
+      missingIdOps.push({
+        updateOne: {
+          filter: { _id: record._id, organization_id: jobDoc.organization_id, certificate_id: null },
+          update: { $set: { certificate_id: generateCertId() } }
+        }
       });
-      emailStatus = 'queued';
-    } catch (emailError) {
-      console.error(`[CertWorker] Failed to queue email for ${certId}:`, emailError.message);
-      emailStatus = 'failed';
+    }
+  }
+  const certIdByRecord = new Map();
+  if (missingIdOps.length > 0) {
+    await db.collection('bulk_records').bulkWrite(missingIdOps, { ordered: false });
+    const refreshed = await db.collection('bulk_records')
+      .find(
+        { _id: { $in: chunk.map(r => r._id) }, organization_id: jobDoc.organization_id },
+        { projection: { _id: 1, certificate_id: 1 } }
+      )
+      .toArray();
+    for (const r of refreshed) certIdByRecord.set(r._id, r.certificate_id);
+  }
+  for (const record of chunk) {
+    if (record.certificate_id && !certIdByRecord.has(record._id)) {
+      certIdByRecord.set(record._id, record.certificate_id);
     }
   }
 
-  await db.collection('bulk_records').updateOne(
-    { _id: record._id, organization_id: jobDoc.organization_id },
-    {
-      $set: {
-        status: 'success',
-        certificate_id: certId,
-        pdf_path: filePath,
-        pdf_hash: hash(pdf),
-        email_status: emailStatus,
-        error: null,
-        processed_at: now()
+  // 2. Render PDFs + upload concurrently with bounded p-limit (safe for 512 MB Render RAM).
+  const artifacts = [];
+  const failedOps = [];
+  await Promise.all(
+    chunk.map(record => limit(async () => {
+      try {
+        const certId = certIdByRecord.get(record._id);
+        if (!certId) throw new Error('Unable to allocate certificate ID');
+        const artifact = await buildRecordArtifact(jobDoc, record, certId, preInvertedMapping);
+        artifacts.push(artifact);
+      } catch (error) {
+        failedOps.push({
+          updateOne: {
+            filter: { _id: record._id, organization_id: jobDoc.organization_id },
+            update: {
+              $set: {
+                status: 'failed',
+                error: error.message || 'Certificate processing failed',
+                processed_at: now()
+              }
+            }
+          }
+        });
+      }
+    }))
+  );
+
+  // 3. Upsert all certificates in ONE bulkWrite ($setOnInsert preserves existing email/revoked state).
+  if (artifacts.length > 0) {
+    try {
+      await db.collection('certificates').bulkWrite(
+        artifacts.map(a => ({
+          updateOne: {
+            filter: { issuance_key: a.record._id },
+            update: { $setOnInsert: a.certificate },
+            upsert: true
+          }
+        })),
+        { ordered: false }
+      );
+    } catch (bulkErr) {
+      // Duplicate key errors (11000) are expected on idempotent retries; rethrow anything else.
+      const hasFatal = Array.isArray(bulkErr.writeErrors)
+        ? bulkErr.writeErrors.some(e => e.code !== 11000)
+        : bulkErr.code !== 11000;
+      if (hasFatal) throw bulkErr;
+    }
+
+    // 4. Read real persisted email_status & cert_id for this chunk in ONE $in query.
+    const storedRows = await db.collection('certificates')
+      .find(
+        {
+          issuance_key: { $in: artifacts.map(a => a.record._id) },
+          organization_id: jobDoc.organization_id
+        },
+        { projection: { issuance_key: 1, cert_id: 1, email_status: 1, pdf_path: 1 } }
+      )
+      .toArray();
+    const storedByKey = new Map(storedRows.map(s => [s.issuance_key, s]));
+
+    // 5. Queue email deliveries in ONE batch call (skipping already sent/sending records).
+    const emailPayloads = [];
+    const emailStatusByRecord = new Map();
+    for (const a of artifacts) {
+      const stored = storedByKey.get(a.record._id);
+      if (!stored) {
+        failedOps.push({
+          updateOne: {
+            filter: { _id: a.record._id, organization_id: jobDoc.organization_id },
+            update: { $set: { status: 'failed', error: 'Certificate record missing after insert', processed_at: now() } }
+          }
+        });
+        continue;
+      }
+      let emailStatus = stored.email_status;
+      if (a.wantEmail && !['sent', 'sending'].includes(emailStatus)) {
+        emailPayloads.push({
+          name: 'deliver',
+          data: {
+            certId: stored.cert_id,
+            organizationId: jobDoc.organization_id,
+            recordId: a.record._id,
+            jobId: jobDoc.id,
+            pdfPath: stored.pdf_path || a.filePath
+          },
+          opts: { jobId: `email-${stored.cert_id}` }
+        });
+        emailStatus = 'queued';
+      }
+      emailStatusByRecord.set(a.record._id, emailStatus);
+    }
+
+    if (emailPayloads.length > 0) {
+      try {
+        await getQueues().emailQueue.addBulk(emailPayloads);
+      } catch (batchErr) {
+        // Fall back to individual enqueue so one bad entry doesn't lose the whole batch.
+        console.warn('[CertWorker] emailQueue.addBulk failed, falling back:', batchErr.message);
+        for (const entry of emailPayloads) {
+          try {
+            await addEmailJob(entry.data);
+          } catch (singleErr) {
+            console.error(`[CertWorker] Failed to queue email for ${entry.data.certId}:`, singleErr.message);
+            emailStatusByRecord.set(entry.data.recordId, 'failed');
+          }
+        }
       }
     }
-  );
+
+    // 6. Mark all succeeded bulk_records in ONE bulkWrite.
+    const successOps = [];
+    const ts = now();
+    for (const a of artifacts) {
+      const stored = storedByKey.get(a.record._id);
+      if (!stored) continue;
+      successOps.push({
+        updateOne: {
+          filter: { _id: a.record._id, organization_id: jobDoc.organization_id },
+          update: {
+            $set: {
+              status: 'success',
+              certificate_id: stored.cert_id,
+              pdf_path: stored.pdf_path || a.filePath,
+              pdf_hash: a.pdfHash,
+              email_status: emailStatusByRecord.get(a.record._id) ?? stored.email_status,
+              error: null,
+              processed_at: ts
+            }
+          }
+        }
+      });
+    }
+    if (successOps.length > 0 || failedOps.length > 0) {
+      await db.collection('bulk_records').bulkWrite([...successOps, ...failedOps], { ordered: false });
+    }
+    return;
+  }
+
+  if (failedOps.length > 0) {
+    await db.collection('bulk_records').bulkWrite(failedOps, { ordered: false });
+  }
 }
 
 /**
@@ -277,8 +399,12 @@ async function processCertificateJob(bullmqJob) {
     .toArray();
 
   let cancelled = false;
-  const CHUNK_SIZE = Math.max(1, parseInt(process.env.BULK_CHUNK_SIZE || '25', 10));
+  const CHUNK_SIZE = Math.max(1, parseInt(process.env.BULK_CHUNK_SIZE || '10', 10));
+  const recordConcurrency = Math.min(Math.max(1, parseInt(process.env.BULK_RECORD_CONCURRENCY || '1', 10)), 10);
+  const limit = pLimit(recordConcurrency);
+  const preInvertedMapping = invertMapping(jobDoc.mapping);
   const totalRecords = allRecords.length;
+  console.log(`[CertWorker] Job ${jobId} start: records=${totalRecords}, concurrency=${recordConcurrency}, rss_mb=${Math.round(process.memoryUsage().rss / 1048576)}`);
 
   for (let i = 0; i < allRecords.length; i += CHUNK_SIZE) {
     // Project only cancellation fields instead of fetching multi-MB input_rows/template_snapshot every chunk
@@ -298,22 +424,7 @@ async function processCertificateJob(bullmqJob) {
     }
 
     const chunk = allRecords.slice(i, i + CHUNK_SIZE);
-    for (const record of chunk) {
-      try {
-        await processRecord(db, jobDoc, record);
-      } catch (error) {
-        await db.collection('bulk_records').updateOne(
-          { _id: record._id, organization_id: jobDoc.organization_id },
-          {
-            $set: {
-              status: 'failed',
-              error: error.message || 'Certificate processing failed',
-              processed_at: now()
-            }
-          }
-        );
-      }
-    }
+    await processChunk(db, jobDoc, chunk, preInvertedMapping, limit);
 
     // Update progress in both BullMQ and MongoDB
     const progress = Math.round(((i + chunk.length) / totalRecords) * 100);
@@ -366,7 +477,7 @@ function startCertificateWorker(opts = {}) {
     processCertificateJob,
     {
       connection,
-      concurrency: Number(process.env.JOB_WORKERS) || 4,
+      concurrency: Number(process.env.JOB_WORKERS) || 1,
       lockDuration: Number(process.env.JOB_LEASE_MS) || 90000,
       stalledInterval: 30000,
       maxStalledCount: 2,

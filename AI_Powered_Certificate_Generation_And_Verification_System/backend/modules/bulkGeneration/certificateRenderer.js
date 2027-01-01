@@ -204,8 +204,9 @@ function getFontBuffer(fontName) {
 
 // Bounded LRU cache keyed by SHA-256 hash so repeated bulk/preview renders decode
 // template background/logo/signature base64 strings once instead of per certificate.
+// Kept compact (4 entries) for constrained 512 MB hosting tiers.
 const _imageCache = new Map();
-const IMAGE_CACHE_MAX_ENTRIES = 16;
+const IMAGE_CACHE_MAX_ENTRIES = 4;
 
 function dataUrlToBuffer(dataUrl) {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image')) return null;
