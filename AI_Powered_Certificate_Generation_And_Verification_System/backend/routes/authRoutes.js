@@ -12,7 +12,7 @@ const {
   signAccessToken, generateRefreshToken, verifyRefreshToken,
   sha256, randomTokenUrl64, ACCESS_TTL, REFRESH_TTL
 } = require('../utils/tokens');
-const { hashPassword, verifyPassword, validatePasswordStrength } = require('../utils/passwords');
+const { hashPassword, verifyPassword, needsRehash, validatePasswordStrength } = require('../utils/passwords');
 const { sendVerificationEmail, sendPasswordResetEmail, sendInviteEmail, HAS_KEY } = require('../utils/emailService');
 const { logAudit } = require('../utils/audit');
 const { workLimit } = require('../services/workload');
@@ -72,9 +72,9 @@ const mw = require('../middleware/authMiddleware');
     const rec = await getDB().collection('login_attempts').findOne({ identifier });
     if (rec?.locked_until && new Date(rec.locked_until) > new Date()) {
       const minutesLeft = Math.ceil((new Date(rec.locked_until) - Date.now()) / 60000);
-      return { locked: true, minutes: minutesLeft };
+      return { locked: true, minutes: minutesLeft, hasRecord: true };
     }
-    return { locked: false };
+    return { locked: false, hasRecord: Boolean(rec) };
   }
   async function recordFailedAttempt(identifier) {
     const now = new Date();
@@ -254,29 +254,38 @@ const mw = require('../middleware/authMiddleware');
         updated_at: nowIso()
       };
 
-      await getDB().collection('users').insertOne(newUser);
-      await getDB().collection('organizations').insertOne(newOrg);
-      await getDB().collection('organization_memberships').insertOne(newMembership);
-
       const sessionId = uuidv4();
       const { token: refresh, jti } = generateRefreshToken(newUser, sessionId);
-      await getDB().collection('sessions').insertOne({
+      const sessionDoc = {
         id: sessionId, user_id: userId, jti, token_hash: sha256(refresh),
         ip: req.ip, user_agent: req.headers['user-agent'] || '',
         created_at: nowIso(), last_used_at: nowIso(),
         expires_at: inSecondsFromNow(REFRESH_TOKEN_TTL_ENV()),
         revoked_at: null, rotated_from: null
-      });
+      };
+
+      // Insert user first so duplicate-email races fail before creating orphan records.
+      await getDB().collection('users').insertOne(newUser);
+      await Promise.all([
+        getDB().collection('organizations').insertOne(newOrg),
+        getDB().collection('organization_memberships').insertOne(newMembership),
+        getDB().collection('sessions').insertOne(sessionDoc)
+      ]);
       const access = signAccessToken(newUser, newMembership, sessionId);
       setAuthCookies(res, access, refresh);
 
-      await logAudit(getDB(), { action: 'AUTH_REGISTER', user_id: userId, organization_id: orgId, ip: req.ip });
+      void logAudit(getDB(), { action: 'AUTH_REGISTER', user_id: userId, organization_id: orgId, ip: req.ip });
 
+      const membershipPayload = {
+        ...newMembership,
+        permissions: permissionsForMembership(newMembership)
+      };
       const responsePayload = {
         message: 'Registration successful',
         user: sanitizeUser(newUser),
         organization: newOrg,
-        membership: { ...newMembership, permissions: permissionsForMembership(newMembership) },
+        membership: membershipPayload,
+        memberships: [{ ...membershipPayload, organization: newOrg }],
         access_token: access,
         refresh_token: refresh
       };
@@ -301,74 +310,124 @@ const mw = require('../middleware/authMiddleware');
       if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
       if (orgNameInput.length > 120) return res.status(400).json({ error: 'Organization name is too long' });
 
+      const db = getDB();
       const identifier = `${req.ip}:${email}`;
-      const lock = await checkLockout(identifier);
+      const [lock, user] = await Promise.all([
+        checkLockout(identifier),
+        db.collection('users').findOne({ email })
+      ]);
       if (lock.locked) {
-        await logAudit(getDB(), { action: 'AUTH_LOGIN_LOCKED', email, ip: req.ip });
+        void logAudit(db, { action: 'AUTH_LOGIN_LOCKED', email, ip: req.ip });
         return res.status(429).json({ error: `Account locked for ${lock.minutes} more minute(s)` });
       }
 
-      const user = await getDB().collection('users').findOne({ email });
       if (!user || user.status === 'suspended') {
         await recordFailedAttempt(identifier);
-        await logAudit(getDB(), { action: 'AUTH_LOGIN_FAIL', email, ip: req.ip, reason: 'not_found_or_suspended' });
+        void logAudit(db, { action: 'AUTH_LOGIN_FAIL', email, ip: req.ip, reason: 'not_found_or_suspended' });
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       const ok = await verifyPassword(password, user.password_hash);
       if (!ok) {
         const attempts = await recordFailedAttempt(identifier);
-        await logAudit(getDB(), { action: 'AUTH_LOGIN_FAIL', email, user_id: user.id, ip: req.ip, attempts });
+        void logAudit(db, { action: 'AUTH_LOGIN_FAIL', email, user_id: user.id, ip: req.ip, attempts });
         return res.status(401).json({ error: 'Invalid credentials' });
       }
-      await clearAttempts(identifier);
 
-      let targetOrgId = user.current_org_id;
-      if (orgNameInput) {
-        const targetOrg = await getDB().collection('organizations').findOne({ 
-          name: { $regex: new RegExp(`^${orgNameInput.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
-        });
-        if (!targetOrg) {
-          return res.status(401).json({ error: 'Organization not found' });
-        }
-        const checkMembership = await getDB().collection('organization_memberships').findOne({
-          user_id: user.id, organization_id: targetOrg.id, status: 'active'
-        });
-        if (!checkMembership) {
-          return res.status(403).json({ error: `You are not a member of ${targetOrg.name}` });
-        }
-        targetOrgId = targetOrg.id;
-        await getDB().collection('users').updateOne(
-          { id: user.id },
-          { $set: { current_org_id: targetOrgId, updated_at: nowIso() } }
-        );
-        user.current_org_id = targetOrgId;
+      // Transparently downgrade legacy higher-cost bcrypt hashes in the background (guarded against concurrent password changes).
+      if (needsRehash(user.password_hash)) {
+        const previousHash = user.password_hash;
+        hashPassword(password)
+          .then((upgradedHash) =>
+            db.collection('users').updateOne(
+              { id: user.id, password_hash: previousHash },
+              { $set: { password_hash: upgradedHash, updated_at: nowIso() } }
+            )
+          )
+          .catch(() => {});
       }
-
-      const membership = await getDB().collection('organization_memberships').findOne({
-        user_id: user.id, organization_id: user.current_org_id, status: 'active'
-      });
-      const organization = user.current_org_id
-        ? await getDB().collection('organizations').findOne({ id: user.current_org_id })
-        : null;
 
       const sessionId = uuidv4();
       const { token: refresh, jti } = generateRefreshToken(user, sessionId);
-      await getDB().collection('sessions').insertOne({
+      const sessionDoc = {
         id: sessionId, user_id: user.id, jti, token_hash: sha256(refresh),
         ip: req.ip, user_agent: req.headers['user-agent'] || '',
         created_at: nowIso(), last_used_at: nowIso(),
         expires_at: inSecondsFromNow(REFRESH_TOKEN_TTL_ENV()),
         revoked_at: null, rotated_from: null
-      });
+      };
+
+      const clearAttemptsTask = lock.hasRecord ? clearAttempts(identifier) : Promise.resolve();
+      let organization = null;
+      let rawMemberships = [];
+
+      if (orgNameInput) {
+        const targetOrg = await db.collection('organizations').findOne({
+          name: { $regex: new RegExp(`^${orgNameInput.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
+        });
+        if (!targetOrg) {
+          await clearAttemptsTask;
+          return res.status(401).json({ error: 'Organization not found' });
+        }
+        const [membershipsList, orgSwitchCheck] = await Promise.all([
+          db.collection('organization_memberships').find({ user_id: user.id, status: 'active' }).toArray(),
+          clearAttemptsTask
+        ]);
+        void orgSwitchCheck;
+        const targetMembership = membershipsList.find(m => m.organization_id === targetOrg.id);
+        if (!targetMembership) {
+          return res.status(403).json({ error: `You are not a member of ${targetOrg.name}` });
+        }
+        rawMemberships = membershipsList;
+        organization = targetOrg;
+        user.current_org_id = targetOrg.id;
+        await Promise.all([
+          db.collection('users').updateOne(
+            { id: user.id },
+            { $set: { current_org_id: targetOrg.id, updated_at: nowIso() } }
+          ),
+          db.collection('sessions').insertOne(sessionDoc)
+        ]);
+      } else {
+        const [, membershipsList, currentOrg] = await Promise.all([
+          clearAttemptsTask,
+          db.collection('organization_memberships').find({ user_id: user.id, status: 'active' }).toArray(),
+          user.current_org_id ? db.collection('organizations').findOne({ id: user.current_org_id }) : Promise.resolve(null),
+          db.collection('sessions').insertOne(sessionDoc)
+        ]);
+        rawMemberships = membershipsList;
+        organization = currentOrg;
+      }
+
+      const membership = rawMemberships.find(m => m.organization_id === user.current_org_id) || null;
+      const orgMap = new Map();
+      if (organization?.id) orgMap.set(organization.id, organization);
+      const missingOrgIds = rawMemberships
+        .map(m => m.organization_id)
+        .filter(id => id && !orgMap.has(id));
+      if (missingOrgIds.length > 0) {
+        const extraOrgs = await db.collection('organizations').find({ id: { $in: missingOrgIds } }).toArray();
+        extraOrgs.forEach(o => orgMap.set(o.id, o));
+      }
+
+      const membershipsPayload = rawMemberships.map(m => ({
+        ...m,
+        organization: orgMap.get(m.organization_id) || null,
+        permissions: permissionsForMembership(m)
+      }));
+      const activeMembershipPayload = membership
+        ? { ...membership, organization: orgMap.get(membership.organization_id) || organization, permissions: permissionsForMembership(membership) }
+        : null;
+
       const access = signAccessToken(user, membership, sessionId);
       setAuthCookies(res, access, refresh);
 
-      await logAudit(getDB(), { action: 'AUTH_LOGIN', user_id: user.id, organization_id: user.current_org_id, ip: req.ip });
+      void logAudit(db, { action: 'AUTH_LOGIN', user_id: user.id, organization_id: user.current_org_id, ip: req.ip });
 
       res.json({
         user: sanitizeUser(user),
         organization,
-        membership: membership ? { ...membership, permissions: permissionsForMembership(membership) } : null,
+        membership: activeMembershipPayload,
+        memberships: membershipsPayload,
         access_token: access,
         refresh_token: refresh
       });

@@ -105,11 +105,6 @@ export function AuthProvider({ children }) {
       const res = await axios.post(`${API}/auth/login`, payload);
       storeTokens(res.data);
       applySession(sessionSetters, res.data);
-      try {
-        await bootstrap();
-      } catch {
-        /* session already applied from login body */
-      }
       return { ok: true };
     } catch (e) {
       const message = formatErr(e);
@@ -133,11 +128,6 @@ export function AuthProvider({ children }) {
       const res = await axios.post(`${API}/auth/register`, userData);
       storeTokens(res.data);
       applySession(sessionSetters, res.data);
-      try {
-        await bootstrap();
-      } catch {
-        /* session already applied from register body */
-      }
       return { ok: true, data: res.data };
     } catch (e) {
       const message = formatErr(e);

@@ -8,8 +8,10 @@ test('auth indexes are awaited after connection and include unique identity keys
     createIndex: async (keys, options) => { calls.push({ name, keys, options }); }
   }) };
   await initializeAuthIndexes(db);
-  assert.equal(calls.length, 14);
+  assert.equal(calls.length, 16);
   assert.ok(calls.some(call => call.name === 'users' && call.keys.email === 1 && call.options.unique));
+  assert.ok(calls.some(call => call.name === 'users' && call.keys.id === 1 && call.options.unique));
+  assert.ok(calls.some(call => call.name === 'sessions' && call.keys.id === 1 && call.options.unique));
   assert.ok(calls.some(call => call.name === 'registration_otps' && call.keys.email === 1 && call.options.unique));
   assert.ok(calls.some(call => call.name === 'organization_memberships' && call.keys.organization_id === 1 && call.options.unique));
 });

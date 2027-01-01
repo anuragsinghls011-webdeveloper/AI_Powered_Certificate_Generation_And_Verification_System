@@ -1,6 +1,8 @@
 // Auth indexes must be created after MongoDB connects and before requests are served.
 async function initializeAuthIndexes(db) {
   await db.collection('users').createIndex({ email: 1 }, { unique: true });
+  await db.collection('users').createIndex({ id: 1 }, { unique: true });
+  await db.collection('sessions').createIndex({ id: 1 }, { unique: true });
   await db.collection('sessions').createIndex({ user_id: 1 });
   await db.collection('sessions').createIndex({ token_hash: 1 });
   await db.collection('sessions').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });

@@ -7,6 +7,17 @@ import { Mail, Lock, User, ShieldCheck, KeyRound, ArrowRight, CheckCircle2, Aler
 import { useAuth } from './AuthContext';
 import { sanitizePlanSelection } from '../data/pricingPlans';
 
+let lastWarmupAt = 0;
+
+function warmUpBackend() {
+  const now = Date.now();
+  if (now - lastWarmupAt < 60000) return;
+  lastWarmupAt = now;
+  if (typeof fetch === 'function') {
+    fetch(`${API}/health`, { method: 'GET', credentials: 'omit' }).catch(() => {});
+  }
+}
+
 export default function AuthPages({ initialMode = 'login', onBack }) {
   const [mode, setMode] = useState(initialMode); // 'login' | 'register' | 'forgot' | 'reset' | 'verify'
   const [devLinks, setDevLinks] = useState(null);
@@ -18,6 +29,13 @@ export default function AuthPages({ initialMode = 'login', onBack }) {
       setMode('reset');
     }
   }, []);
+
+  // Wake up idle backend while user types credentials and preload Dashboard chunk
+  useEffect(() => {
+    if (mode !== 'login' && mode !== 'register') return;
+    warmUpBackend();
+    import('../pages/DashboardPage').catch(() => {});
+  }, [mode]);
 
   return (
     <div className="min-h-[100dvh] bg-slate-950 grid lg:grid-cols-2">
@@ -126,7 +144,16 @@ function LoginForm({ setMode, setDevLinks }) {
   const [password, setPassword] = useState('');
   const [organizationName, setOrganizationName] = useState('');
   const [loading, setLoading] = useState(false);
+  const [slowHint, setSlowHint] = useState(false);
   const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!loading) {
+      setSlowHint(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setSlowHint(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
   const submit = async (e) => {
     e.preventDefault();
     setDevLinks(null); setErr(''); setLoading(true);
@@ -147,7 +174,14 @@ function LoginForm({ setMode, setDevLinks }) {
       <Field icon={ShieldCheck} label="Organization Name (Optional)" type="text"
         data-testid="login-org" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} placeholder="Leave blank for default" />
       <FieldError>{err}</FieldError>
-      <SubmitBtn data-testid="login-submit" loading={loading} type="submit">Sign in</SubmitBtn>
+      <SubmitBtn data-testid="login-submit" loading={loading} type="submit">
+        {loading ? 'Signing in...' : 'Sign in'}
+      </SubmitBtn>
+      {slowHint && (
+        <p role="status" data-testid="login-slow-hint" className="text-xs text-slate-500 text-center">
+          Connecting to server — if it was idle, waking it up can take a few extra seconds.
+        </p>
+      )}
       <div className="flex justify-between text-xs">
         <button type="button" data-testid="link-forgot" onClick={() => { setDevLinks(null); setMode('forgot'); }} className="text-brand-600 hover:underline font-semibold">Forgot password?</button>
         <button type="button" data-testid="link-register" onClick={() => { setDevLinks(null); setMode('register'); }} className="text-brand-600 hover:underline font-semibold">Create account</button>
@@ -278,10 +312,6 @@ function ForgotForm({ setMode, setDevLinks }) {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
-  const selectedPlan = React.useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    return sanitizePlanSelection(params.get('plan'), params.get('billing'));
-  }, []);
   const [err, setErr] = useState('');
   const submit = async (e) => {
     e.preventDefault();
@@ -314,10 +344,6 @@ function ResetForm() {
   const [pwd, setPwd] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
-  const selectedPlan = React.useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    return sanitizePlanSelection(params.get('plan'), params.get('billing'));
-  }, []);
   const [err, setErr] = useState('');
   const submit = async (e) => {
     e.preventDefault();
