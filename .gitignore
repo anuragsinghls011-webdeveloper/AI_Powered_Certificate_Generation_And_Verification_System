@@ -1,2 +1,32 @@
+# Secrets & local environment
+.env
+.env.*
+*.env
+.dev.vars
+credentials.json
+*.pem
+*.key
+.credentials
+.cloudflare.secrets.json
+
+# Caches, REDACTED_PASSWORD & test artifacts
+.pytest_cache/
+.kilo/
 testsprite_tests/tmp/
 testsprite_tests/tmp/config.json
+**/__pycache__/
+*.pyc
+*.pyo
+test_reports/
+memory/test_credentials.md
+login-origin-check.json
+.gitconfig
+
+# Stale root duplicate preview backend
+/backend/
+
+# Generated storage & build artifacts
+**/storage/*
+!**/storage/fonts/
+!**/storage/fonts/*.ttf
+.wrangler/

@@ -12,14 +12,16 @@ ROOT = Path(__file__).resolve().parents[2]
 BACKEND_ENV = dotenv_values(ROOT / "backend" / ".env")
 FRONTEND_ENV = dotenv_values(ROOT / "frontend" / ".env")
 BASE = (os.environ.get("REACT_APP_BACKEND_URL") or FRONTEND_ENV.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
-EMAIL = os.environ.get("AI_TEST_EMAIL", "REDACTED_EMAIL")
-PASSWORD = os.environ.get("AI_TEST_PASSWORD", "REDACTED_PASSWORD")
+EMAIL = os.environ.get("AI_TEST_EMAIL", "")
+PASSWORD = os.environ.get("AI_TEST_PASSWORD", "")
 EMPTY = {"id": None, "name": "Untitled Template", "fields": []}
 
 
 @pytest.fixture(scope="module")
 def auth():
     assert BASE, "REACT_APP_BACKEND_URL must be configured"
+    if not EMAIL or not PASSWORD:
+        pytest.skip("Set AI_TEST_EMAIL and AI_TEST_PASSWORD environment variables to run authenticated AI tests.")
     response = requests.post(f"{BASE}/api/auth/login", json={"email": EMAIL, "password": PASSWORD}, timeout=15)
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}

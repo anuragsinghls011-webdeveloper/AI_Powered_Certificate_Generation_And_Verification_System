@@ -10,13 +10,18 @@ import pytest
 import requests
 import jwt as pyjwt
 
-BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://cert-ai-preview.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "http://localhost:8001").rstrip("/")
 API = f"{BASE_URL}/api"
 
-ADMIN_EMAIL = "REDACTED_EMAIL"
-ADMIN_PASSWORD = "REDACTED_PASSWORD"
-EDITOR_EMAIL = "REDACTED_EMAIL"
-EDITOR_PASSWORD = "REDACTED_PASSWORD"
+ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "")
+ADMIN_PASSWORD = os.environ.get("TEST_ADMIN_PASSWORD", "")
+EDITOR_EMAIL = os.environ.get("TEST_EDITOR_EMAIL", "")
+EDITOR_PASSWORD = os.environ.get("TEST_EDITOR_PASSWORD", "")
+
+
+def _require_admin_creds():
+    if not ADMIN_EMAIL or not ADMIN_PASSWORD:
+        pytest.skip("Set TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD environment variables to run admin auth tests.")
 
 
 def _new_email(prefix="test"):
@@ -74,7 +79,7 @@ class TestRegister:
         d = r.json()
         assert d["user"]["email"] == email.lower()
         assert d["organization"]["id"]
-        assert d["membership"]["role"] in ("super_admin", "editor")
+        assert d["membership"]["role"] in ("REDACTED_PASSWORD", "REDACTED_PASSWORD")
         assert d["access_token"]
         # cookies set (HttpOnly on Set-Cookie)
         set_cookie = r.headers.get("set-cookie", "")
@@ -95,16 +100,18 @@ class TestRegister:
 # -------- Login (uses seeded admin) --------
 class TestLogin:
     def test_login_success_admin(self):
+        _require_admin_creds()
         s = requests.Session()
         r = s.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
         assert r.status_code == 200, r.text
         d = r.json()
         assert d["user"]["email"] == ADMIN_EMAIL
-        assert d["membership"]["role"] == "super_admin"
+        assert d["membership"]["role"] == "REDACTED_PASSWORD"
         assert "access_token" in s.cookies
         assert "refresh_token" in s.cookies
 
     def test_login_wrong_password(self):
+        _require_admin_creds()
         # unique IP-agnostic; server locks by ip:email so use ephemeral email
         r = requests.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": "WrongPassword1"})
         assert r.status_code in (401, 429)
@@ -115,6 +122,7 @@ class TestLogin:
 
 
 def _admin_session():
+    _require_admin_creds()
     s = requests.Session()
     r = s.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
     if r.status_code != 200:
@@ -135,7 +143,7 @@ class TestMe:
         d = r.json()
         assert d["user"]["email"] == ADMIN_EMAIL
         assert isinstance(d["memberships"], list) and len(d["memberships"]) >= 1
-        assert d["active_membership"]["role"] == "super_admin"
+        assert d["active_membership"]["role"] == "REDACTED_PASSWORD"
 
 
 # -------- Refresh + reuse detection --------
@@ -165,6 +173,7 @@ class TestLogout:
         assert r2.status_code == 401
 
     def test_logout_all_across_sessions(self):
+        _require_admin_creds()
         # Log in in jar A + jar B
         a = requests.Session()
         b = requests.Session()
@@ -338,6 +347,7 @@ class TestSecurityHeaders:
         assert "x-dns-prefetch-control" in h or "x-frame-options" in h
 
     def test_cookie_flags(self):
+        _require_admin_creds()
         r = requests.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
         assert r.status_code == 200
         set_cookie = r.headers.get("set-cookie", "")
@@ -352,7 +362,7 @@ class TestSecurityHeaders:
 
 # -------- Members / RBAC --------
 class TestMembers:
-    def test_super_admin_can_list_members(self):
+    def test_REDACTED_PASSWORD_can_list_members(self):
         s = _admin_session()
         r = s.get(f"{API}/auth/members")
         assert r.status_code == 200, r.text
