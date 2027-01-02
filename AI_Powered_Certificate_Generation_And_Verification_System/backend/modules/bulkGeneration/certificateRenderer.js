@@ -171,6 +171,7 @@ function gradientLine(angleDeg, w, h) {
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { prepareTemplateAssets } = require('./imageOptimizer');
 
 const FONTS_DIR = path.join(__dirname, '..', '..', 'storage', 'fonts');
 const FONT_FILES = {
@@ -283,7 +284,15 @@ function resolveFieldText(field, values) {
 // Page decoration
 // ---------------------------------------------------------------------------
 
-function drawBackground(doc, template, pageW, pageH) {
+function resolveImageBuffer(dataUrl, preparedAssets) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image')) return null;
+  if (preparedAssets && preparedAssets.bySource && preparedAssets.bySource.has(dataUrl)) {
+    return preparedAssets.bySource.get(dataUrl);
+  }
+  return dataUrlToBuffer(dataUrl);
+}
+
+function drawBackground(doc, template, pageW, pageH, preparedAssets) {
   const hasGradient = !!template.gradient_enabled;
   const solid = template.background_color;
 
@@ -297,7 +306,7 @@ function drawBackground(doc, template, pageW, pageH) {
     doc.rect(0, 0, pageW, pageH).fill(solid);
   }
 
-  const imgBuf = dataUrlToBuffer(template.background_image);
+  const imgBuf = resolveImageBuffer(template.background_image, preparedAssets);
   if (!imgBuf) return;
 
   const opacity = clamp(num(template.background_opacity, 1), 0, 1);
@@ -360,7 +369,7 @@ function drawWatermark(doc, template, pageW, pageH) {
 // Field painting
 // ---------------------------------------------------------------------------
 
-async function drawField(doc, field, values, scaleX, scaleY) {
+async function drawField(doc, field, values, scaleX, scaleY, preparedAssets) {
   const px = num(field.x) * scaleX;
   const py = num(field.y) * scaleY;
   const rotation = num(field.rotation, 0);
@@ -383,7 +392,7 @@ async function drawField(doc, field, values, scaleX, scaleY) {
 
       case 'signature_image':
       case 'logo_image': {
-        const buf = dataUrlToBuffer(field.image);
+        const buf = resolveImageBuffer(field.image, preparedAssets);
         if (!buf) break;
         const w = num(field.width, 160) * scaleX;
         const h = num(field.height, 60) * scaleY;
@@ -565,12 +574,13 @@ function resolveFields(template) {
 // Entry point
 // ---------------------------------------------------------------------------
 
-async function renderCertificatePdfBuffer(template, values, { direct = false } = {}) {
+async function renderCertificatePdfBuffer(template, values, { direct = false, preparedAssets = null } = {}) {
   // When called from bulk workers, skip worker thread isolation to avoid
-  // work-slot contention and memory issues on constrained hosting (e.g. Render).
+  // work-slot contention and memory issues on constrained hosting (e.g. Render/1 GiB VM).
   if (!direct && require('worker_threads').isMainThread) {
     return require('../../services/isolatedWork').runIsolated('pdf', { template, values });
   }
+  const assets = preparedAssets || await prepareTemplateAssets(template);
   // values is an object keyed by field type:
   //   { recipient_name, email, event_title, issue_date, certificate_id, verification_url,
   //     organization_name, issuer_name, issuer_title, rank, score, ... }
@@ -606,7 +616,7 @@ async function renderCertificatePdfBuffer(template, values, { direct = false } =
   const pageH = doc.page.height;
 
   if (hasCustomFields) {
-    drawBackground(doc, template, pageW, pageH);
+    drawBackground(doc, template, pageW, pageH, assets);
     drawBorders(doc, template, pageW, pageH);
     drawWatermark(doc, template, pageW, pageH);
 
@@ -616,7 +626,7 @@ async function renderCertificatePdfBuffer(template, values, { direct = false } =
     // Array order is paint order, i.e. the layer stack from the Design Studio.
     for (const f of fieldsToRender) {
       if (f.visible === false) continue;
-      await drawField(doc, f, values, scaleX, scaleY);
+      await drawField(doc, f, values, scaleX, scaleY, assets);
     }
   } else {
     // Classic fallback layout, used when a template has no positioned fields.
@@ -651,6 +661,7 @@ async function renderCertificatePdfBuffer(template, values, { direct = false } =
 
 module.exports = {
   renderCertificatePdfBuffer,
+  prepareTemplateAssets,
   resolvePdfFont,
   resolveFieldText,
   sampleCertificateValues,

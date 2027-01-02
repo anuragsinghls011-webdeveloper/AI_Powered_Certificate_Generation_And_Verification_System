@@ -20,7 +20,7 @@ const pLimit = require('p-limit');
 const { createRedisConnection } = require('../config/redis');
 const { getDB } = require('../config/db');
 const config = require('../config/security');
-const { renderCertificatePdfBuffer } = require('../modules/bulkGeneration/certificateRenderer');
+const { renderCertificatePdfBuffer, prepareTemplateAssets } = require('../modules/bulkGeneration/certificateRenderer');
 const { invertMapping } = require('../modules/bulkGeneration/validationEngine');
 const storageService = require('../services/storageService');
 const { generateCertId } = require('../utils/helpers');
@@ -83,7 +83,7 @@ function valuesFor(job, record, certId, preInvertedMapping) {
  * Render and upload a single record's PDF + QR without doing per-record DB writes,
  * so the chunk runner can batch MongoDB updates and email enqueueing efficiently.
  */
-async function buildRecordArtifact(jobDoc, record, certId, preInvertedMapping) {
+async function buildRecordArtifact(jobDoc, record, certId, preInvertedMapping, preparedAssets) {
   const values = valuesFor(jobDoc, record, certId, preInvertedMapping);
   if (!values.recipient_name) throw new Error('Recipient name is required');
 
@@ -103,9 +103,12 @@ async function buildRecordArtifact(jobDoc, record, certId, preInvertedMapping) {
   if (pdfCheck.exists) {
     pdf = await storageService.getPdfBuffer(filePath, jobDoc.organization_id);
   } else {
-    pdf = await renderCertificatePdfBuffer(jobDoc.template_snapshot, values, { direct: true });
+    pdf = await renderCertificatePdfBuffer(jobDoc.template_snapshot, values, { direct: true, preparedAssets });
     filePath = await storageService.uploadPdf(directory, fileName, pdf, jobDoc.organization_id);
   }
+
+  // Yield to the event loop between certificates so /api/health, auth, and polling stay responsive.
+  await new Promise(resolve => setImmediate(resolve));
 
   const pdfHash = hash(pdf);
   const wantEmail = jobDoc.settings.email_enabled !== false && Boolean(values.email);
@@ -145,7 +148,7 @@ async function buildRecordArtifact(jobDoc, record, certId, preInvertedMapping) {
  * Process a single chunk with bounded p-limit concurrency and batched MongoDB bulkWrites.
  * Cuts ~6 sequential DB round-trips/record down to ~4 batched operations per chunk.
  */
-async function processChunk(db, jobDoc, chunk, preInvertedMapping, limit) {
+async function processChunk(db, jobDoc, chunk, preInvertedMapping, limit, preparedAssets) {
   // 1. Pre-assign certificate IDs for records that don't have one yet (single bulkWrite).
   const missingIdOps = [];
   for (const record of chunk) {
@@ -183,7 +186,7 @@ async function processChunk(db, jobDoc, chunk, preInvertedMapping, limit) {
       try {
         const certId = certIdByRecord.get(record._id);
         if (!certId) throw new Error('Unable to allocate certificate ID');
-        const artifact = await buildRecordArtifact(jobDoc, record, certId, preInvertedMapping);
+        const artifact = await buildRecordArtifact(jobDoc, record, certId, preInvertedMapping, preparedAssets);
         artifacts.push(artifact);
       } catch (error) {
         failedOps.push({
@@ -399,12 +402,25 @@ async function processCertificateJob(bullmqJob) {
     .toArray();
 
   let cancelled = false;
-  const CHUNK_SIZE = Math.max(1, parseInt(process.env.BULK_CHUNK_SIZE || '10', 10));
+  const startedMs = Date.now();
+  let peakRssMb = Math.round(process.memoryUsage().rss / 1048576);
+  const CHUNK_SIZE = Math.max(1, parseInt(process.env.BULK_CHUNK_SIZE || '20', 10));
   const recordConcurrency = Math.min(Math.max(1, parseInt(process.env.BULK_RECORD_CONCURRENCY || '1', 10)), 10);
   const limit = pLimit(recordConcurrency);
   const preInvertedMapping = invertMapping(jobDoc.mapping);
   const totalRecords = allRecords.length;
-  console.log(`[CertWorker] Job ${jobId} start: records=${totalRecords}, concurrency=${recordConcurrency}, rss_mb=${Math.round(process.memoryUsage().rss / 1048576)}`);
+
+  // Pre-optimize oversized PNG/WebP background & overlay images ONCE per job so PDFKit
+  // embeds compact JPEGs directly instead of decoding/re-deflating 20+ MP PNGs per cert.
+  const prepStartMs = Date.now();
+  const preparedAssets = await prepareTemplateAssets(jobDoc.template_snapshot);
+  const prepMs = Date.now() - prepStartMs;
+  const { stats } = preparedAssets;
+  peakRssMb = Math.max(peakRssMb, Math.round(process.memoryUsage().rss / 1048576));
+  console.log(
+    `[CertWorker] Job ${jobId} start: records=${totalRecords}, chunk=${CHUNK_SIZE}, concurrency=${recordConcurrency}, ` +
+    `assets=${stats.assetCount} (${Math.round(stats.originalBytes / 1024)}KB->${Math.round(stats.outputBytes / 1024)}KB in ${prepMs}ms), rss_mb=${peakRssMb}`
+  );
 
   for (let i = 0; i < allRecords.length; i += CHUNK_SIZE) {
     // Project only cancellation fields instead of fetching multi-MB input_rows/template_snapshot every chunk
@@ -424,14 +440,15 @@ async function processCertificateJob(bullmqJob) {
     }
 
     const chunk = allRecords.slice(i, i + CHUNK_SIZE);
-    await processChunk(db, jobDoc, chunk, preInvertedMapping, limit);
+    await processChunk(db, jobDoc, chunk, preInvertedMapping, limit, preparedAssets);
 
+    peakRssMb = Math.max(peakRssMb, Math.round(process.memoryUsage().rss / 1048576));
     // Update progress in both BullMQ and MongoDB
     const progress = Math.round(((i + chunk.length) / totalRecords) * 100);
     await bullmqJob.updateProgress(progress);
     await db.collection('bulk_jobs').updateOne(
       { id: jobId },
-      { $set: await counts(db, jobDoc) }
+      { $set: { ...(await counts(db, jobDoc)), last_progress_at: now() } }
     );
   }
 
@@ -442,6 +459,11 @@ async function processCertificateJob(bullmqJob) {
     : summary.failed_records > 0
       ? 'completed_with_errors'
       : 'completed';
+  const elapsedSec = ((Date.now() - startedMs) / 1000).toFixed(1);
+  const rate = elapsedSec > 0 ? (summary.processed_records / Math.max(0.1, (Date.now() - startedMs) / 1000)).toFixed(1) : '0.0';
+  console.log(
+    `[CertWorker] Job ${jobId} ${status} in ${elapsedSec}s (${rate} certs/s, ok=${summary.successful_records}, fail=${summary.failed_records}, peak_rss_mb=${peakRssMb})`
+  );
 
   await db.collection('bulk_jobs').updateOne(
     { id: jobId },

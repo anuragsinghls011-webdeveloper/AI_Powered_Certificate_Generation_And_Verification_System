@@ -6,6 +6,7 @@ const {
   renderCertificatePdfBuffer,
   sampleCertificateValues
 } = require('../modules/bulkGeneration/certificateRenderer');
+const { optimizeImageForStorage } = require('../modules/bulkGeneration/imageOptimizer');
 
 // Template keys the API accepts, with the default applied on create.
 // Anything not listed here is ignored, so clients cannot inject arbitrary keys.
@@ -103,14 +104,52 @@ async function getTemplateById(req, res) {
   }
 }
 
+async function optimizeTemplateImages(templateObj, existing = {}) {
+  const bgColor = templateObj.background_color !== undefined ? templateObj.background_color : (existing.background_color || '#ffffff');
+  const gradientEnabled = templateObj.gradient_enabled !== undefined ? Boolean(templateObj.gradient_enabled) : Boolean(existing.gradient_enabled);
+
+  if (typeof templateObj.background_image === 'string' && templateObj.background_image.startsWith('data:image/')) {
+    templateObj.background_image = await optimizeImageForStorage(templateObj.background_image, {
+      kind: 'background',
+      backgroundColor: bgColor,
+      preserveAlpha: gradientEnabled
+    });
+  }
+
+  if (Array.isArray(templateObj.fields)) {
+    const nextFields = [];
+    for (const field of templateObj.fields) {
+      if (
+        field &&
+        typeof field.image === 'string' &&
+        field.image.startsWith('data:image/') &&
+        (field.type === 'signature_image' || field.type === 'logo_image')
+      ) {
+        const optimized = await optimizeImageForStorage(field.image, {
+          kind: 'overlay',
+          backgroundColor: bgColor,
+          preserveAlpha: true
+        });
+        nextFields.push(optimized === field.image ? field : { ...field, image: optimized });
+      } else {
+        nextFields.push(field);
+      }
+    }
+    templateObj.fields = nextFields;
+  }
+  return templateObj;
+}
+
 // POST /api/templates
 async function createTemplate(req, res) {
   try {
+    const normalized = normalizeTemplate(req.body);
+    await optimizeTemplateImages(normalized);
     const template = {
       id: uuidv4(),
       organization_id: req.organization.id,
       created_by: req.user.id,
-      ...normalizeTemplate(req.body),
+      ...normalized,
       created_at: new Date().toISOString()
     };
     await getTemplatesCol().insertOne(template);
@@ -128,6 +167,12 @@ async function updateTemplate(req, res) {
     const patch = templatePatch(req.body);
     if (Object.keys(patch).length === 0) {
       return res.status(400).json({ error: 'No updatable template fields provided' });
+    }
+    const existing = (patch.background_image !== undefined || patch.fields !== undefined)
+      ? await getTemplatesCol().findOne({ ...scope(req), id: req.params.id }, { projection: { background_color: 1, gradient_enabled: 1 } })
+      : null;
+    if (patch.background_image !== undefined || patch.fields !== undefined) {
+      await optimizeTemplateImages(patch, existing || {});
     }
     patch.updated_at = new Date().toISOString();
 
