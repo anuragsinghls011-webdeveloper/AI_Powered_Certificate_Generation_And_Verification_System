@@ -1,0 +1,30 @@
+# Automatic HTTPS Reverse Proxy for CampusCert Pro backend.
+# Set API_DOMAIN in .env.production (e.g. `20-198-10-20.sslip.io` or `api.yourdomain.com`).
+# Set ACME_EMAIL in .env.production for Let's Encrypt renewal notices.
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	# Allow template JSON / sketch / CSV uploads (matches Express body limits)
+	request_body {
+		max_size 32MB
+	}
+
+	reverse_proxy backend:8001 {
+		# Generous timeouts for AI sketch/image generation and ZIP exports
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 130s
+			read_timeout 130s
+		}
+		# Immediate flush keeps future SSE live-progress streams unbuffered
+		flush_interval -1
+	}
+
+	# Express already handles CORS and security headers; avoid duplicating ACAO headers.
+	header -Server
+}

@@ -26,8 +26,9 @@ COPY --chown=node:node services ./services
 COPY --chown=node:node utils ./utils
 COPY --chown=node:node storage/fonts ./storage/fonts
 
-# Ephemeral writable scratch dir (persistent PDFs must use Cloudflare R2 via R2_* secrets)
-RUN mkdir -p /tmp/cert-storage && chown -R node:node /tmp/cert-storage
+# Persistent volume mount (/data/certificates) and ephemeral scratch dir (/tmp/cert-storage),
+# both owned by non-root `node` so Docker named volumes inherit writable permissions on first boot.
+RUN mkdir -p /tmp/cert-storage /data/certificates && chown -R node:node /tmp/cert-storage /data/certificates
 
 ENV NODE_ENV=production \
     PORT=8001 \

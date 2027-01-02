@@ -1,0 +1,58 @@
+name: Deploy Backend to Azure VM
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "AI_Powered_Certificate_Generation_And_Verification_System/backend/**"
+
+concurrency:
+  group: deploy-azure-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check if Azure SSH secrets are configured
+        id: check
+        env:
+          HOST: ${{ secrets.AZURE_VM_HOST }}
+          USER: ${{ secrets.AZURE_VM_USER }}
+          KEY: ${{ secrets.AZURE_SSH_KEY }}
+        run: |
+          if [ -n "$HOST" ] && [ -n "$USER" ] && [ -n "$KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Azure secrets not configured yet — skipping deploy safely."
+          fi
+
+      - name: Deploy via SSH & Docker Compose
+        if: steps.check.outputs.configured == 'true'
+        env:
+          HOST: ${{ secrets.AZURE_VM_HOST }}
+          USER: ${{ secrets.AZURE_VM_USER }}
+          KEY: ${{ secrets.AZURE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/azure_deploy
+          chmod 600 ~/.ssh/azure_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          ssh -i ~/.ssh/azure_deploy "${USER}@${HOST}" << 'EOF'
+            set -euo pipefail
+            cd /opt/campuscert/repo
+            git fetch origin main
+            git reset --hard origin/main
+            cd AI_Powered_Certificate_Generation_And_Verification_System/backend
+            docker compose up -d --build --remove-orphans
+            docker image prune -f
+            sleep 5
+            docker compose ps
+          EOF
+
+          rm -f ~/.ssh/azure_deploy

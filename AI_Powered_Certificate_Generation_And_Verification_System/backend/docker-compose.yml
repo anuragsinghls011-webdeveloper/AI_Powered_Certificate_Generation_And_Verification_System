@@ -1,0 +1,97 @@
+# CampusCert Pro — Production Docker Compose (Azure for Students 1 GiB VM / Oracle / Hetzner / Hostinger)
+#
+# Default mode runs ONE combined backend container (`api + BullMQ workers`) to stay lean on a 1 GiB RAM VM
+# (with 2 GB swap from deploy/azure-bootstrap.sh) and keep periodic stale-job recovery active.
+#
+# On a 4+ GiB RAM server, you can split API and Worker:
+#   1. Set DISABLE_WORKERS=true in .env.production
+#   2. Start with: docker compose --profile split up -d --build
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: campuscert-backend:latest
+    container_name: campuscert-backend
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      PORT: "8001"
+      TRUST_PROXY_HOPS: "1"
+      CERT_STORAGE_DIR: /data/certificates
+      # Leave headroom for PDFKit native buffers & OS on a 1 GiB VM (+ 2 GB swap).
+      NODE_OPTIONS: "--max-old-space-size=512"
+    volumes:
+      # Persistent PDF storage survives container restarts/redeploys even before R2 is enabled.
+      - cert_storage:/data/certificates
+    expose:
+      - "8001"
+    mem_limit: 850m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8001/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional dedicated background worker (enable only on 4+ GiB RAM with DISABLE_WORKERS=true on backend)
+  worker:
+    image: campuscert-backend:latest
+    container_name: campuscert-worker
+    profiles: ["split"]
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    command: ["node", "worker.js"]
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      CERT_STORAGE_DIR: /data/certificates
+      NODE_OPTIONS: "--max-old-space-size=512"
+    volumes:
+      - cert_storage:/data/certificates
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Automatic Let's Encrypt HTTPS reverse proxy (works with free `<VM_IP>.sslip.io` or a custom domain)
+  caddy:
+    image: caddy:2-alpine
+    container_name: campuscert-caddy
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file:
+      - .env.production
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  cert_storage:
+  caddy_data:
+  caddy_config:
