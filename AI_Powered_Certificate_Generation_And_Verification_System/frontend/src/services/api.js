@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const IS_DEV = process.env.NODE_ENV === 'development';
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || (IS_DEV ? 'http://localhost:8001' : 'https://ai-powered-certificate-generation-and.onrender.com');
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || (IS_DEV ? 'http://localhost:8001' : 'https://20-207-194-53.sslip.io');
 const API = `${BACKEND_URL}/api`;
 
 axios.defaults.headers.common['Content-Type'] = 'application/json';
